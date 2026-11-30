@@ -32,8 +32,8 @@ When a new version of JDT is released, we update the dependency and reapply the 
 It keeps the upstream dependency, the patches, and the patched Java sources consistent when upgrading JDT or changing a fix.
 
 Most of JDT is packaged directly from Maven dependencies. This repository also contains complete copies of a few upstream classes:
-`ASTParser`, `ProblemHandler`, and `ProblemReporter`. Maven compiles these local copies and includes them as replacements for the
-original classes in `jdt-package`. Each copy contains the upstream implementation plus small changes needed by SonarJava.
+`ASTParser`, `ClasspathJar`, `ClasspathJmod`, `ClasspathMultiReleaseJar`, `ProblemHandler`, and `ProblemReporter`. Maven compiles these local copies and includes them as
+replacements for the original classes in `jdt-package`. Each copy contains the upstream implementation plus small changes needed by SonarJava.
 Updating only the dependency version would leave these replacements based on an older implementation; replacing them with pristine
 upstream sources would discard the SonarJava fixes. The tool updates both parts together by applying the complete patch series to
 the new upstream sources.
@@ -210,7 +210,7 @@ Once we validated that the new version of `sonar-java-jdt` works with `sonar-jav
 
 ## Modifications
 
-The current modifications are maintained as four patches:
+The current modifications are maintained as five patches:
 
 | Patch | Purpose |
 | --- | --- |
@@ -218,6 +218,7 @@ The current modifications are maintained as four patches:
 | `0002-tolerate-missing-type-assertion.patch` | Tolerate methods incorrectly tagged as containing missing types. |
 | `0003-allow-projectless-system-library.patch` | Support projectless environments with custom platform classpaths, including Android. |
 | `0004-select-system-release-api.patch` | Delegate platform API selection to the separately maintained `SystemReleaseClasspath` helper. |
+| `0005-cache-jar-compilation-unit-lookups.patch` | Backport [upstream f55dfc33757c](https://github.com/eclipse-jdt/eclipse.jdt.core/commit/f55dfc33757c00d5cf0bf09bce4f3106e95f496f): index compilation unit packages once per archive, including JMODs and multi-release JARs (JAVA-7277). |
 
 The following notes describe historical baseline imports. The current updater uses Maven sources and the checked-in series instead
 of these manual downloads or historical override commits.

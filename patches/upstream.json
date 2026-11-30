@@ -27,6 +27,21 @@
       "artifact": "org.eclipse.jdt.core",
       "source": "org/eclipse/jdt/core/dom/ASTParser.java",
       "destination": "src/main/java/org/eclipse/jdt/core/dom/ASTParser.java"
+    },
+    {
+      "artifact": "ecj",
+      "source": "org/eclipse/jdt/internal/compiler/batch/ClasspathJar.java",
+      "destination": "src/main/java/org/eclipse/jdt/internal/compiler/batch/ClasspathJar.java"
+    },
+    {
+      "artifact": "ecj",
+      "source": "org/eclipse/jdt/internal/compiler/batch/ClasspathJmod.java",
+      "destination": "src/main/java/org/eclipse/jdt/internal/compiler/batch/ClasspathJmod.java"
+    },
+    {
+      "artifact": "ecj",
+      "source": "org/eclipse/jdt/internal/compiler/batch/ClasspathMultiReleaseJar.java",
+      "destination": "src/main/java/org/eclipse/jdt/internal/compiler/batch/ClasspathMultiReleaseJar.java"
     }
   ]
 }

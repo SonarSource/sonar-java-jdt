@@ -39,11 +39,9 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * was removed in Java 14, and {@code java.lang.Record}, which was added in Java 16. The running JDK is used for it, and
  * fake JDK homes for the cases where there is no usable {@code ct.sym}.
  *
- * <p>These tests only load {@link SystemReleaseClasspath} from the {@code org.eclipse.jdt.core.dom} package. Loading
- * other classes of that package would mix them with the signed ones of the original JDT jar and fail with a
- * {@link SecurityException}, as explained in the pom.
+ * <p>These tests run against the shaded JAR to avoid mixing replacement classes with signed upstream classes.
  */
-class SystemReleaseClasspathTest {
+class SystemReleaseClasspathIT {
 
   private static final String JAVA_HOME = System.getProperty("java.home");
 

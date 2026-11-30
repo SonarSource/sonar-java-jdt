@@ -149,6 +149,12 @@
                     <exclude>org/eclipse/jdt/core/dom/ASTParser.class</exclude>
                     <exclude>org/eclipse/jdt/core/dom/ASTParser$*.class</exclude>
                     <exclude>org/eclipse/jdt/core/dom/ASTParser.java</exclude>
+                    <exclude>org/eclipse/jdt/internal/compiler/batch/ClasspathJar.class</exclude>
+                    <exclude>org/eclipse/jdt/internal/compiler/batch/ClasspathJar.java</exclude>
+                    <exclude>org/eclipse/jdt/internal/compiler/batch/ClasspathJmod.class</exclude>
+                    <exclude>org/eclipse/jdt/internal/compiler/batch/ClasspathJmod.java</exclude>
+                    <exclude>org/eclipse/jdt/internal/compiler/batch/ClasspathMultiReleaseJar.class</exclude>
+                    <exclude>org/eclipse/jdt/internal/compiler/batch/ClasspathMultiReleaseJar.java</exclude>
                     <exclude>org/eclipse/jdt/internal/compiler/problem/ProblemHandler.class</exclude>
                     <exclude>org/eclipse/jdt/internal/compiler/problem/ProblemHandler.java</exclude>
                     <exclude>org/eclipse/jdt/internal/compiler/problem/ProblemReporter.class</exclude>

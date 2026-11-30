@@ -2,7 +2,7 @@ Subject: Expose the API of the requested Java release to ASTParser
 
 Purpose: Delegate platform classpath selection to the separately maintained
  SystemReleaseClasspath helper, using JDK ct.sym for supported older releases.
-Tests: SystemReleaseClasspathTest, ASTParserReleaseIT.
+Tests: SystemReleaseClasspathIT, ASTParserReleaseIT.
 
 diff --git a/src/main/java/org/eclipse/jdt/core/dom/ASTParser.java b/src/main/java/org/eclipse/jdt/core/dom/ASTParser.java
 --- a/src/main/java/org/eclipse/jdt/core/dom/ASTParser.java
