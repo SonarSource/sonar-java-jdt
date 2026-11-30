@@ -78,8 +78,9 @@ class EclipseLicenseHeaderTest {
 
   @Test
   void overriding_file_with_only_our_header_fails() throws IOException {
-    // Sonar copyright is not the IBM one: only the copyright is missing, the EPL-2 text is there
-    assertThat(EclipseLicenseHeader.violations(write(EclipseLicenseHeader.SONAR_HEADER), true)).hasSize(1);
+    // the header does not start with the IBM copyright of the original file
+    assertThat(EclipseLicenseHeader.violations(write(EclipseLicenseHeader.SONAR_HEADER), true))
+      .singleElement().asString().contains("must start with");
   }
 
   @Test
