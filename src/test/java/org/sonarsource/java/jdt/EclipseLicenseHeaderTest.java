@@ -49,6 +49,21 @@ class EclipseLicenseHeaderTest {
     /*
      * Eclipse JDT Core Package
      * Copyright (C) SonarSource Sàrl
+     *
+     * This program and the accompanying materials
+     * are made available under the terms of the Eclipse Public License 2.0
+     * which accompanies this distribution, and is available at
+     * https://www.eclipse.org/legal/epl-2.0/
+     *
+     * SPDX-License-Identifier: EPL-2.0
+     */
+    """;
+
+  /** The former header of our own files, without the Eclipse license. */
+  private static final String OLD_SONAR_HEADER = """
+    /*
+     * Eclipse JDT Core Package
+     * Copyright (C) SonarSource Sàrl
      * the Sonar Source-Available License Version 1
      */
     """;
@@ -90,7 +105,8 @@ class EclipseLicenseHeaderTest {
 
   @Test
   void overriding_file_with_only_our_header_fails() throws IOException {
-    assertThat(EclipseLicenseHeader.violations(write(SONAR_HEADER), true)).hasSize(3);
+    // Sonar copyright is not the IBM one: only the copyright is missing, the EPL-2 text is there
+    assertThat(EclipseLicenseHeader.violations(write(SONAR_HEADER), true)).hasSize(1);
   }
 
   @Test
@@ -100,18 +116,36 @@ class EclipseLicenseHeaderTest {
   }
 
   @Test
-  void non_overriding_file_with_eclipse_header_fails() throws IOException {
-    assertThat(EclipseLicenseHeader.violations(write(ECLIPSE_HEADER), false)).hasSize(1);
-  }
-
-  @Test
-  void non_overriding_file_with_our_header_passes() throws IOException {
+  void non_overriding_file_with_sonar_copyright_and_eclipse_license_passes() throws IOException {
     assertThat(EclipseLicenseHeader.violations(write(SONAR_HEADER), false)).isEmpty();
   }
 
   @Test
-  void non_overriding_file_without_header_passes() throws IOException {
-    assertThat(EclipseLicenseHeader.violations(write("package a;\nclass A {}\n"), false)).isEmpty();
+  void non_overriding_file_with_ibm_header_fails() throws IOException {
+    // the EPL-2 text is there, the Sonar copyright is not
+    assertThat(EclipseLicenseHeader.violations(write(ECLIPSE_HEADER), false)).hasSize(1);
+  }
+
+  @Test
+  void non_overriding_file_with_old_sonar_header_fails() throws IOException {
+    assertThat(EclipseLicenseHeader.violations(write(OLD_SONAR_HEADER), false)).hasSize(2);
+  }
+
+  @Test
+  void non_overriding_file_without_header_fails() throws IOException {
+    assertThat(EclipseLicenseHeader.violations(write(""), false)).hasSize(3);
+  }
+
+  @Test
+  void non_overriding_file_with_only_the_copyright_fails() throws IOException {
+    String partial = "/* Copyright (C) SonarSource */\n";
+    assertThat(EclipseLicenseHeader.violations(write(partial), false)).hasSize(2);
+  }
+
+  @Test
+  void non_overriding_file_with_header_outside_the_leading_comment_fails() throws IOException {
+    String body = "/* header */\n// Copyright (C) SonarSource Eclipse Public License SPDX-License-Identifier: EPL-2.0\n";
+    assertThat(EclipseLicenseHeader.violations(write(body), false)).hasSize(3);
   }
 
   @Test

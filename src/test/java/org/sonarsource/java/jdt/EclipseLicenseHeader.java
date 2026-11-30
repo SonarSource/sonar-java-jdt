@@ -24,10 +24,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Rules for the license header of the files in {@code src/main/java}:
+ * Rules for the license header of the files in {@code src/main/java}. Every file must carry the Eclipse Public License 2.0
+ * notice, and the copyright depends on the origin of the file:
  * <ul>
- *   <li>a file overriding an ECJ class is a derivative work and must keep the Eclipse header;</li>
- *   <li>a file written by us must not carry the Eclipse header, we do not license our own work to ECJ.</li>
+ *   <li>a file overriding an ECJ class is a derivative work and keeps the original (IBM) copyright;</li>
+ *   <li>a file written by us carries the Sonar copyright.</li>
  * </ul>
  */
 final class EclipseLicenseHeader {
@@ -35,6 +36,7 @@ final class EclipseLicenseHeader {
   private static final String EPL_NOTICE = "Eclipse Public License";
   private static final String EPL_SPDX = "SPDX-License-Identifier: EPL-2.0";
   private static final String COPYRIGHT = "Copyright (c)";
+  private static final String SONAR_COPYRIGHT = "Copyright (C) SonarSource";
 
   private EclipseLicenseHeader() {
   }
@@ -42,19 +44,16 @@ final class EclipseLicenseHeader {
   static List<String> violations(Path file, boolean overridesEcj) throws IOException {
     String header = leadingComment(Files.readString(file, StandardCharsets.UTF_8));
     List<String> violations = new ArrayList<>();
-    if (overridesEcj) {
-      requireInHeader(file, header, COPYRIGHT, violations);
-      requireInHeader(file, header, EPL_NOTICE, violations);
-      requireInHeader(file, header, EPL_SPDX, violations);
-    } else if (header.contains(EPL_NOTICE) || header.contains(EPL_SPDX)) {
-      violations.add(file + " does not override an ECJ class, it must not carry the Eclipse license header");
-    }
+    String origin = overridesEcj ? "overrides an ECJ class" : "does not override an ECJ class";
+    requireInHeader(file, origin, header, overridesEcj ? COPYRIGHT : SONAR_COPYRIGHT, violations);
+    requireInHeader(file, origin, header, EPL_NOTICE, violations);
+    requireInHeader(file, origin, header, EPL_SPDX, violations);
     return violations;
   }
 
-  private static void requireInHeader(Path file, String header, String expected, List<String> violations) {
+  private static void requireInHeader(Path file, String origin, String header, String expected, List<String> violations) {
     if (!header.contains(expected)) {
-      violations.add(file + " overrides an ECJ class, its Eclipse license header must contain '" + expected + "'");
+      violations.add(file + " " + origin + ", its license header must contain '" + expected + "'");
     }
   }
 
