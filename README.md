@@ -182,6 +182,13 @@ CI runs the reconstruction check before the Maven build. Reconstruction detects 
 or baseline drift, and source changes that were not recorded in a patch. It does not replace behavioral tests or downstream validation.
 The Maven integration tests exercise the shaded JAR, including the replacement `ASTParser`, after packaging.
 
+### License headers
+
+Every file in `src/main/java` must carry the Eclipse Public License 2.0 notice (including `SPDX-License-Identifier: EPL-2.0`).
+Files that override an ECJ class keep their original Eclipse (IBM) copyright header, and files that we wrote ourselves
+carry the `Copyright (C) SonarSource` copyright. Both rules are enforced at build time by `EclipseLicenseHeaderTest`:
+a class is considered overridden when it also exists in the `org.eclipse.jdt.core` or `ecj` jar.
+
 ### Update on sonar-java
 Once we have a branch of `sonar-java-jdt` with the new version, we can test that version on sonar-java, either using a
 `SNAPSHOT` version when installed locally, or a build version when there is a PR on `sonar-java-jdt`.
