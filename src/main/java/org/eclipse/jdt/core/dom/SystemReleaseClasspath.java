@@ -1,6 +1,7 @@
 /*
  * Eclipse JDT Core Package
  * Copyright (C) SonarSource Sàrl
+ * mailto:info AT sonarsource DOT com
  *
  * This program and the accompanying materials
  * are made available under the terms of the Eclipse Public License 2.0
