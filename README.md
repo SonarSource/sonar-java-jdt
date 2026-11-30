@@ -45,9 +45,10 @@ To update ECJ (Eclipse Compiler for Java), you usually need the `eclipse.jdt.cor
 
 ### License headers
 
-Files in `src/main/java` that override an ECJ class must keep their original Eclipse license header, and files that we
-wrote ourselves must not carry it (we do not license our own work to ECJ). Both rules are enforced at build time by
-`EclipseLicenseHeaderTest`: a class is considered overridden when it also exists in the `org.eclipse.jdt.core` jar.
+Every file in `src/main/java` must carry the Eclipse Public License 2.0 notice (including `SPDX-License-Identifier: EPL-2.0`).
+Files that override an ECJ class keep their original Eclipse (IBM) copyright header, and files that we wrote ourselves
+carry the `Copyright (C) SonarSource` copyright. Both rules are enforced at build time by `EclipseLicenseHeaderTest`:
+a class is considered overridden when it also exists in the `org.eclipse.jdt.core` or `ecj` jar.
 
 ### Update on sonar-java
 Once we have a branch of `sonar-java-jdt` with the new version, we can test that version on sonar-java, either using a
