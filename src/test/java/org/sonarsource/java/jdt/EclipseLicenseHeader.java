@@ -22,6 +22,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * Rules for the license header of the files in {@code src/main/java}. Every file must carry the Eclipse Public License 2.0
@@ -33,10 +34,38 @@ import java.util.List;
  */
 final class EclipseLicenseHeader {
 
-  private static final String EPL_NOTICE = "Eclipse Public License";
-  private static final String EPL_SPDX = "SPDX-License-Identifier: EPL-2.0";
-  private static final String COPYRIGHT = "Copyright (c)";
-  private static final String SONAR_COPYRIGHT = "Copyright (C) SonarSource";
+  /** Header of a file overriding an ECJ class. Only the start is enforced: the years and the contributors vary per file. */
+  static final String ECLIPSE_HEADER = """
+    /*******************************************************************************
+     * Copyright (c) 2000, 2016 IBM Corporation and others.
+     *
+     * This program and the accompanying materials
+     * are made available under the terms of the Eclipse Public License 2.0
+     * which accompanies this distribution, and is available at
+     * https://www.eclipse.org/legal/epl-2.0/
+     *
+     * SPDX-License-Identifier: EPL-2.0
+     *******************************************************************************/
+    """;
+
+  /** Header of a file written by us. The whole comment is enforced. */
+  static final String SONAR_HEADER = """
+    /*
+     * Eclipse JDT Core Package
+     * Copyright (C) SonarSource Sàrl
+     * mailto:info AT sonarsource DOT com
+     *
+     * This program and the accompanying materials
+     * are made available under the terms of the Eclipse Public License 2.0
+     * which accompanies this distribution, and is available at
+     * https://www.eclipse.org/legal/epl-2.0/
+     *
+     * SPDX-License-Identifier: EPL-2.0
+     */
+    """;
+
+  private static final Pattern YEARS = Pattern.compile("Copyright \\(c\\) \\d{4}(, \\d{4})? IBM");
+  private static final String YEARS_PLACEHOLDER = "Copyright (c) <years> IBM";
 
   private EclipseLicenseHeader() {
   }
@@ -44,17 +73,20 @@ final class EclipseLicenseHeader {
   static List<String> violations(Path file, boolean overridesEcj) throws IOException {
     String header = leadingComment(Files.readString(file, StandardCharsets.UTF_8));
     List<String> violations = new ArrayList<>();
-    String origin = overridesEcj ? "overrides an ECJ class" : "does not override an ECJ class";
-    requireInHeader(file, origin, header, overridesEcj ? COPYRIGHT : SONAR_COPYRIGHT, violations);
-    requireInHeader(file, origin, header, EPL_NOTICE, violations);
-    requireInHeader(file, origin, header, EPL_SPDX, violations);
+    if (overridesEcj) {
+      // the closing line is dropped: the original header goes on with the contributors
+      String expected = ECLIPSE_HEADER.substring(0, ECLIPSE_HEADER.stripTrailing().lastIndexOf('\n') + 1);
+      if (!normalizeYears(header).startsWith(normalizeYears(expected))) {
+        violations.add(file + " overrides an ECJ class, its license header must start with:\n" + expected);
+      }
+    } else if (!header.equals(SONAR_HEADER.stripTrailing())) {
+      violations.add(file + " does not override an ECJ class, its license header must be:\n" + SONAR_HEADER);
+    }
     return violations;
   }
 
-  private static void requireInHeader(Path file, String origin, String header, String expected, List<String> violations) {
-    if (!header.contains(expected)) {
-      violations.add(file + " " + origin + ", its license header must contain '" + expected + "'");
-    }
+  private static String normalizeYears(String text) {
+    return YEARS.matcher(text).replaceFirst(YEARS_PLACEHOLDER);
   }
 
   /** The block comment at the very top of the file, or an empty string when there is none. */
