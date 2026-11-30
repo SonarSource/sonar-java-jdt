@@ -34,7 +34,10 @@ import java.util.regex.Pattern;
  */
 final class EclipseLicenseHeader {
 
-  /** Header of a file overriding an ECJ class. Only the start is enforced: the years and the contributors vary per file. */
+  /**
+   * Start of the header of a file overriding an ECJ class. Only the start is enforced: the years vary per file, and the
+   * original header goes on with the list of contributors before the comment is closed.
+   */
   static final String ECLIPSE_HEADER = """
     /*******************************************************************************
      * Copyright (c) 2000, 2016 IBM Corporation and others.
@@ -45,7 +48,6 @@ final class EclipseLicenseHeader {
      * https://www.eclipse.org/legal/epl-2.0/
      *
      * SPDX-License-Identifier: EPL-2.0
-     *******************************************************************************/
     """;
 
   /** Header of a file written by us. The whole comment is enforced. */
@@ -74,10 +76,8 @@ final class EclipseLicenseHeader {
     String header = leadingComment(Files.readString(file, StandardCharsets.UTF_8));
     List<String> violations = new ArrayList<>();
     if (overridesEcj) {
-      // the closing line is dropped: the original header goes on with the contributors
-      String expected = ECLIPSE_HEADER.substring(0, ECLIPSE_HEADER.stripTrailing().lastIndexOf('\n') + 1);
-      if (!normalizeYears(header).startsWith(normalizeYears(expected))) {
-        violations.add(file + " overrides an ECJ class, its license header must start with:\n" + expected);
+      if (!normalizeYears(header).startsWith(normalizeYears(ECLIPSE_HEADER))) {
+        violations.add(file + " overrides an ECJ class, its license header must start with:\n" + ECLIPSE_HEADER);
       }
     } else if (!header.equals(SONAR_HEADER.stripTrailing())) {
       violations.add(file + " does not override an ECJ class, its license header must be:\n" + SONAR_HEADER);

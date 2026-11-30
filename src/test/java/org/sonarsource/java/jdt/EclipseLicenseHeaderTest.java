@@ -68,7 +68,7 @@ class EclipseLicenseHeaderTest {
 
   @Test
   void overriding_file_with_eclipse_header_passes() throws IOException {
-    assertThat(EclipseLicenseHeader.violations(write(EclipseLicenseHeader.ECLIPSE_HEADER), true)).isEmpty();
+    assertThat(EclipseLicenseHeader.violations(write(eclipseHeader()), true)).isEmpty();
   }
 
   @Test
@@ -97,7 +97,7 @@ class EclipseLicenseHeaderTest {
   @Test
   void non_overriding_file_with_ibm_header_fails() throws IOException {
     // the EPL-2 text is there, the Sonar copyright is not
-    assertThat(EclipseLicenseHeader.violations(write(EclipseLicenseHeader.ECLIPSE_HEADER), false)).hasSize(1);
+    assertThat(EclipseLicenseHeader.violations(write(eclipseHeader()), false)).hasSize(1);
   }
 
   @Test
@@ -170,6 +170,11 @@ class EclipseLicenseHeaderTest {
 
   private static String toClassResource(Path javaFile) {
     return javaFile.toString().replace('\\', '/').replaceAll("\\.java$", ".class");
+  }
+
+  /** The enforced start of the header, closed as in a real file so that the comment is complete. */
+  private static String eclipseHeader() {
+    return EclipseLicenseHeader.ECLIPSE_HEADER + " *******************************************************************************/\n";
   }
 
   private Path write(String content) throws IOException {
