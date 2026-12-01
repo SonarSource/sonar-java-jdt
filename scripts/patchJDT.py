@@ -714,6 +714,9 @@ def configure_pom(project, dependencies):
         dependency = ET.SubElement(existing, tag('dependency'))
         for key in ('groupId', 'artifactId', 'version'):
             ET.SubElement(dependency, tag(key)).text = node[key]
+        scope = node.get('scope')
+        if scope:
+            ET.SubElement(dependency, tag('scope')).text = scope
         exclusion = ET.SubElement(ET.SubElement(dependency, tag('exclusions')), tag('exclusion'))
         for key in ('groupId', 'artifactId'):
             ET.SubElement(exclusion, tag(key)).text = '*'
