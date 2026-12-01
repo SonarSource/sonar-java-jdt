@@ -1,0 +1,93 @@
+name: Verify JDT update repair
+
+on:
+  pull_request:
+    types: [synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jdt-update-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  verify-repair:
+    if: >-
+      github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.base_ref == github.event.repository.default_branch &&
+      startsWith(github.head_ref, 'automation/jdt-') &&
+      contains(github.event.pull_request.body, '<!-- jdt-update -->')
+    runs-on: github-ubuntu-latest-s
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      target: ${{ steps.validate.outputs.target }}
+      version: ${{ steps.validate.outputs.version }}
+      ecj_version: ${{ steps.validate.outputs.ecj_version }}
+      changed_patches: ${{ steps.validate.outputs.changed_patches }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate repair scope and JDT target
+        id: validate
+        env:
+          UPDATE_BRANCH: ${{ github.head_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          validation="$RUNNER_TEMP/jdt-update-validation"
+          mkdir -p "$validation"
+          for script in ciUpdate.py jdt.py patch.py build.py eclipseDrop.py common.py; do
+            git show "$BASE_SHA:scripts/$script" > "$validation/$script"
+          done
+          python3 "$validation/ciUpdate.py" validate -- "${UPDATE_BRANCH#automation/jdt-}" "$BASE_SHA"
+      - uses: SonarSource/mise-action-wrapper@058f4c006a2dd0dc3152f37d019bae6c65093b59 # 2.2.0
+        with:
+          version: 2026.11.14
+          persist_github_token: false
+      - uses: ./.github/actions/prepare-jdt-build
+      - name: Verify JDT upgrade
+        run: |
+          if [ -n "${MISE_JAVA_VERSION:-}" ]; then
+            mvn --version | grep -F "Java version: ${MISE_JAVA_VERSION}"
+          fi
+          python3 scripts/jdt.py check
+          mvn -B verify
+
+  ready:
+    needs: verify-repair
+    runs-on: github-ubuntu-latest-s
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Fetch PR publishing token
+        id: secrets
+        uses: SonarSource/vault-action-wrapper@v3
+        with:
+          secrets: |
+            development/github/token/{REPO_OWNER_NAME_DASH}-jira token | github_pr_token;
+      - name: Mark verified draft ready for review
+        env:
+          GH_TOKEN: ${{ fromJSON(steps.secrets.outputs.vault || '{}').github_pr_token }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          JDT_TARGET: ${{ needs.verify-repair.outputs.target }}
+          JDT_VERSION: ${{ needs.verify-repair.outputs.version }}
+          ECJ_VERSION: ${{ needs.verify-repair.outputs.ecj_version }}
+          CHANGED_PATCHES: ${{ needs.verify-repair.outputs.changed_patches }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          VERIFIED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          : "${GH_TOKEN:?Vault did not return the PR publishing token}"
+          python3 scripts/ciUpdate.py ready "$JDT_TARGET" "$PR_NUMBER" "$VERIFIED_SHA"

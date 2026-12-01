@@ -1,0 +1,100 @@
+name: Update packaged JDT
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published JDT Core release, for example 3.48.0
+        type: string
+        required: false
+      eclipse_build_url:
+        description: Timestamped Eclipse RC or Y-build download page URL
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jdt-update-dispatch
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: github-ubuntu-latest-s
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare JDT upgrade
+        id: prepare
+        env:
+          JDT_VERSION: ${{ inputs.version }}
+          ECLIPSE_BUILD_URL: ${{ inputs.eclipse_build_url }}
+        run: |
+          args=()
+          if [ -n "$ECLIPSE_BUILD_URL" ]; then
+            args+=("--eclipse-build-url=$ECLIPSE_BUILD_URL")
+          fi
+          if [ -n "$JDT_VERSION" ]; then
+            args+=(-- "$JDT_VERSION")
+          fi
+          python3 scripts/ciUpdate.py prepare "${args[@]}"
+
+      - name: Validate clean upgrade
+        id: validate
+        if: steps.prepare.outputs.target != '' && steps.prepare.outputs.pending_patch == ''
+        env:
+          JDT_TARGET: ${{ steps.prepare.outputs.target }}
+        run: |
+          python3 scripts/ciUpdate.py validate "$JDT_TARGET" HEAD
+          cp pom.xml "$RUNNER_TEMP/jdt-update-pom.xml"
+
+      - uses: SonarSource/mise-action-wrapper@058f4c006a2dd0dc3152f37d019bae6c65093b59 # 2.2.0
+        if: steps.validate.outcome == 'success'
+        with:
+          version: 2026.11.14
+          persist_github_token: false
+      - uses: ./.github/actions/prepare-jdt-build
+        if: steps.validate.outcome == 'success'
+      - name: Verify JDT upgrade
+        if: steps.validate.outcome == 'success'
+        run: |
+          if [ -n "${MISE_JAVA_VERSION:-}" ]; then
+            mvn --version | grep -F "Java version: ${MISE_JAVA_VERSION}"
+          fi
+          python3 scripts/jdt.py check
+          mvn -B verify
+
+      - name: Restore validated JDT update POM
+        if: steps.validate.outcome == 'success'
+        run: cp "$RUNNER_TEMP/jdt-update-pom.xml" pom.xml
+
+      - name: Fetch PR publishing token
+        id: secrets
+        if: steps.prepare.outputs.target != ''
+        uses: SonarSource/vault-action-wrapper@v3
+        with:
+          secrets: |
+            development/github/token/{REPO_OWNER_NAME_DASH}-jira token | github_pr_token;
+
+      - name: Open update PR or request Gitar repair
+        if: steps.prepare.outputs.target != ''
+        env:
+          GH_TOKEN: ${{ fromJSON(steps.secrets.outputs.vault || '{}').github_pr_token }}
+          GH_PUSH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          JDT_TARGET: ${{ steps.prepare.outputs.target }}
+          JDT_VERSION: ${{ steps.validate.outputs.version }}
+          PENDING_PATCH: ${{ steps.prepare.outputs.pending_patch }}
+          ECJ_VERSION: ${{ steps.validate.outputs.ecj_version }}
+          CHANGED_PATCHES: ${{ steps.validate.outputs.changed_patches }}
+        run: |
+          : "${GH_TOKEN:?Vault did not return the PR publishing token}"
+          python3 scripts/ciUpdate.py publish "$JDT_TARGET"

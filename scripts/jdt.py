@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 import build
-from common import ROOT, WorkflowError, check_jdk, resume_workspace, select_jdk
+from common import ROOT, WorkflowError, check_jdk, resume_workspace, save_json, select_jdk
 import patch
 
 
@@ -67,6 +67,7 @@ def parser_for(root):
             source = command.add_mutually_exclusive_group(required=True)
             source.add_argument('version', nargs='?', help='Published JDT Core version')
             source.add_argument('--eclipse-build-url', help='Download page URL for a timestamped Eclipse RC or Y build')
+            command.add_argument('--conflict-file', type=Path, help='Write patch conflict details as JSON')
         elif name == 'edit':
             command.add_argument('patch', help='Existing patch filename or a new filename to append')
         elif name == 'prepare':
@@ -78,6 +79,7 @@ def parser_for(root):
     command = commands.add_parser('continue', help='Resume an update, patch edit or packaging workspace')
     command.add_argument('workspace', type=Path)
     command.add_argument('--drop', action='store_true', help='Remove the pending patch after restoring its sources')
+    command.add_argument('--conflict-file', type=Path, help='Write patch conflict details as JSON')
     command.add_argument('--java-home', type=Path, help='JDK for resuming a packaging build')
     network = command.add_mutually_exclusive_group()
     network.add_argument('--online', action='store_true', help='Allow Maven downloads when resuming packaging')
@@ -129,6 +131,17 @@ def main(argv=None, root=ROOT):
             patch.prepare(root, args)
         else:
             upstream(root, args)
+    except patch.PatchConflict as error:
+        patch.print_retained_workspace(error.stage, resume_command)
+        print(f'Error: {error}', file=sys.stderr)
+        conflict_file = getattr(args, 'conflict_file', None)
+        if conflict_file is not None:
+            try:
+                save_json(conflict_file, {'workspace': str(error.stage.resolve()), 'patch': error.patch})
+            except OSError as write_error:
+                print(f'Error writing conflict details: {write_error}', file=sys.stderr)
+                return 1
+        return patch.PATCH_CONFLICT_EXIT
     except (WorkflowError, OSError, ValueError, KeyError, ET.ParseError, zipfile.BadZipFile) as error:
         print(f'Error: {error}', file=sys.stderr)
         return 1

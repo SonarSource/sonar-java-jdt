@@ -1,0 +1,24 @@
+name: Prepare JDT build
+description: Set up the Eclipse preview JDK and artifacts when needed, then configure Maven.
+runs:
+  using: composite
+  steps:
+    - name: Select the JDK for an Eclipse preview
+      shell: bash
+      run: |
+        java_version="$(python3 scripts/jdt.py prepare --print-java-version)"
+        if [ -n "$java_version" ]; then
+          mise install "java@$java_version"
+          java_home="$(mise where "java@$java_version")"
+          echo "JAVA_HOME=$java_home" >> "$GITHUB_ENV"
+          echo "$java_home/bin" >> "$GITHUB_PATH"
+          # Keep later mise activations on the preview JDK instead of the repo's default JDK.
+          echo "MISE_JAVA_VERSION=$java_version" >> "$GITHUB_ENV"
+        fi
+    # config-maven resolves project dependencies when it reads project.version.
+    - name: Install pinned Eclipse preview artifacts
+      shell: bash
+      run: python3 scripts/jdt.py prepare
+    - uses: SonarSource/ci-github-actions/config-maven@v2
+      with:
+        artifactory-reader-role: private-reader
