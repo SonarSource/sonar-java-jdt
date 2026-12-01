@@ -2,3 +2,4 @@
 0002-tolerate-missing-type-assertion.patch
 0003-allow-projectless-system-library.patch
 0004-select-system-release-api.patch
+0005-cache-jar-compilation-unit-lookups.patch

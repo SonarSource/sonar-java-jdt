@@ -1,0 +1,395 @@
+Subject: Compute once the packages of a JAR with class files for hasCompilationUnit
+
+Upstream: https://github.com/eclipse-jdt/eclipse.jdt.core/commit/f55dfc33757c00d5cf0bf09bce4f3106e95f496f
+Purpose: Backport the upstream production implementation exactly, with paths
+ adapted to this repository and the required EPL header added to
+ ClasspathMultiReleaseJar. Index packages containing class files in
+ one archive scan, clear the index on reset, and share class-root handling
+ with JMODs and multi-release JARs.
+ This solves USER-2531 and JAVA-7277 by avoiding repeated computations of JAR packages containing class files.
+Tests: ClasspathJarIT covers caching, reset, package matching, module
+ independence, instance isolation, inherited multi-release behavior, and
+ loading from the shaded artifact.
+
+diff --git a/src/main/java/org/eclipse/jdt/internal/compiler/batch/ClasspathJar.java b/src/main/java/org/eclipse/jdt/internal/compiler/batch/ClasspathJar.java
+--- a/src/main/java/org/eclipse/jdt/internal/compiler/batch/ClasspathJar.java
++++ b/src/main/java/org/eclipse/jdt/internal/compiler/batch/ClasspathJar.java
+@@ -51,6 +51,8 @@
+ protected ZipFile annotationZipFile;
+ protected boolean closeZipFileAtEnd;
+ protected Set<String> packageCache;
++/** The packages with a class file directly inside, as answered by {@link #hasCompilationUnit(String, String)} */
++protected Set<String> compilationUnitPackageCache;
+ protected List<String> annotationPaths;
+ 
+ public ClasspathJar(File file, boolean closeZipFileAtEnd,
+@@ -162,7 +164,9 @@
+ 	final char[] packageArray = qualifiedPackageName.toCharArray();
+ 	final ArrayList answers = new ArrayList();
+ 	nextEntry : for (Enumeration<? extends ZipEntry> e = this.zipFile.entries(); e.hasMoreElements(); ) {
+-		String fileName = e.nextElement().getName();
++		String fileName = toClassRootRelativeName(e.nextElement().getName());
++		if (fileName == null)
++			continue nextEntry;
+ 
+ 		// add the package name & all of its parent packages
+ 		int last = fileName.lastIndexOf('/');
+@@ -214,6 +218,22 @@
+ 		acceptModule(reader);
+ 	}
+ }
++/**
++ * Answers the name of an entry of the archive relative to the root of the class files, that is the folder in which
++ * the folder of the package <code>a.b</code> is <code>a/b/</code>, or <code>null</code> if the entry is not below
++ * this root and must be ignored when looking for packages and types.
++ * <p>
++ * The class files of a JAR are at its root, so this answers the given name. Subclasses whose class files are in a
++ * folder of the archive (see {@link ClasspathJmod}) answer the name without the folder, those whose class files are
++ * in several folders (see {@link ClasspathMultiReleaseJar}) answer the name without the applicable folder.
++ * </p>
++ *
++ * @param entryName the name of an entry of the archive, as answered by {@link ZipEntry#getName()}
++ * @return the name of the entry relative to the root of the class files, or <code>null</code>
++ */
++protected String toClassRootRelativeName(String entryName) {
++	return entryName;
++}
+ protected void addToPackageCache(String fileName, boolean endsWithSep) {
+ 	int last = endsWithSep ? fileName.length() : fileName.lastIndexOf('/');
+ 	while (last > 0) {
+@@ -234,32 +254,38 @@
+ 	this.packageCache.add(Util.EMPTY_STRING);
+ 
+ 	for (Enumeration<? extends ZipEntry> e = this.zipFile.entries(); e.hasMoreElements(); ) {
+-		String fileName = e.nextElement().getName();
+-		addToPackageCache(fileName, false);
++		String fileName = toClassRootRelativeName(e.nextElement().getName());
++		if (fileName != null)
++			addToPackageCache(fileName, false);
+ 	}
+ 	return singletonModuleNameIf(this.packageCache.contains(qualifiedPackageName));
+ }
+ @Override
+-public boolean hasCompilationUnit(String qualifiedPackageName, String moduleName) {
+-	qualifiedPackageName += '/';
+-	for (Enumeration<? extends ZipEntry> e = this.zipFile.entries(); e.hasMoreElements(); ) {
+-		String fileName = e.nextElement().getName();
+-		if (fileName.startsWith(qualifiedPackageName) && fileName.length() > qualifiedPackageName.length()) {
+-			String tail = fileName.substring(qualifiedPackageName.length());
+-			if (tail.indexOf('/') != -1)
++public synchronized boolean hasCompilationUnit(String qualifiedPackageName, String moduleName) {
++	Set<String> packages = this.compilationUnitPackageCache;
++	if (packages == null) {
++		// one pass over the entries instead of one per package asked for
++		packages = new HashSet<>();
++		for (Enumeration<? extends ZipEntry> e = this.zipFile.entries(); e.hasMoreElements(); ) {
++			String fileName = toClassRootRelativeName(e.nextElement().getName());
++			if (fileName == null)
+ 				continue;
+-			if (tail.toLowerCase().endsWith(SUFFIX_STRING_class))
+-				return true;
+-		}
+-	}
+-	return false;
++			int last = fileName.lastIndexOf('/');
++			if (last != -1 && Util.isClassFileName(fileName))
++				packages.add(fileName.substring(0, last));
++		}
++		this.compilationUnitPackageCache = packages;
++	}
++	return packages.contains(qualifiedPackageName);
+ }
+ 
+ @Override
+ public char[][] listPackages() {
+ 	Set<String> packageNames = new HashSet<>();
+ 	for (Enumeration<? extends ZipEntry> e = this.zipFile.entries(); e.hasMoreElements(); ) {
+-		String fileName = e.nextElement().getName();
++		String fileName = toClassRootRelativeName(e.nextElement().getName());
++		if (fileName == null)
++			continue;
+ 		int lastSlash = fileName.lastIndexOf('/');
+ 		if (lastSlash != -1 && fileName.toLowerCase().endsWith(SUFFIX_STRING_class))
+ 			packageNames.add(fileName.substring(0, lastSlash).replace('/', '.'));
+@@ -289,6 +315,7 @@
+ 		}
+ 	}
+ 	this.packageCache = null;
++	this.compilationUnitPackageCache = null;
+ 	this.annotationPaths = null;
+ }
+ @Override
+diff --git a/src/main/java/org/eclipse/jdt/internal/compiler/batch/ClasspathJmod.java b/src/main/java/org/eclipse/jdt/internal/compiler/batch/ClasspathJmod.java
+--- a/src/main/java/org/eclipse/jdt/internal/compiler/batch/ClasspathJmod.java
++++ b/src/main/java/org/eclipse/jdt/internal/compiler/batch/ClasspathJmod.java
+@@ -15,11 +15,7 @@
+ 
+ import java.io.File;
+ import java.io.IOException;
+-import java.util.ArrayList;
+-import java.util.Enumeration;
+-import java.util.HashSet;
+ import java.util.List;
+-import java.util.zip.ZipEntry;
+ import org.eclipse.jdt.core.compiler.CharOperation;
+ import org.eclipse.jdt.internal.compiler.batch.FileSystem.Classpath;
+ import org.eclipse.jdt.internal.compiler.classfmt.ClassFileReader;
+@@ -32,12 +28,12 @@
+ import org.eclipse.jdt.internal.compiler.env.NameEnvironmentAnswer;
+ import org.eclipse.jdt.internal.compiler.lookup.BinaryTypeBinding.ExternalAnnotationStatus;
+ import org.eclipse.jdt.internal.compiler.util.SuffixConstants;
+-import org.eclipse.jdt.internal.compiler.util.Util;
+ 
+ public class ClasspathJmod extends ClasspathJar {
+ 
+ 	public static char[] CLASSES = "classes".toCharArray(); //$NON-NLS-1$
+ 	public static char[] CLASSES_FOLDER = "classes/".toCharArray(); //$NON-NLS-1$
++	private static final String CLASSES_FOLDER_STRING = "classes/"; //$NON-NLS-1$
+ 
+ public ClasspathJmod(File file, boolean closeZipFileAtEnd,
+ 		AccessRuleSet accessRuleSet, String destinationPath) {
+@@ -98,84 +94,13 @@
+ 	qualifiedTypeName = new String(CharOperation.append(CLASSES_FOLDER, qualifiedTypeName.toCharArray()));
+ 	return this.zipFile.getEntry(qualifiedTypeName+ExternalAnnotationProvider.ANNOTATION_FILE_SUFFIX) != null;
+ }
+-@SuppressWarnings({ "rawtypes", "unchecked" })
++/**
++ * The class files of a JMOD file are in its <code>classes/</code> folder, next to other folders like
++ * <code>bin/</code>, <code>conf/</code> or <code>lib/</code> which are ignored.
++ */
+ @Override
+-public char[][][] findTypeNames(final String qualifiedPackageName, String moduleName) {
+-	if (!isPackage(qualifiedPackageName, moduleName))
+-		return null; // most common case
+-	final char[] packageArray = qualifiedPackageName.toCharArray();
+-	final ArrayList answers = new ArrayList();
+-	nextEntry : for (Enumeration<? extends ZipEntry> e = this.zipFile.entries(); e.hasMoreElements(); ) {
+-		String fileName = e.nextElement().getName();
+-
+-		// add the package name & all of its parent packages
+-		int first = CharOperation.indexOf(CLASSES_FOLDER, fileName.toCharArray(), false);
+-		int last = fileName.lastIndexOf('/');
+-		if (last > 0) {
+-			// extract the package name
+-			String packageName = fileName.substring(first + 1, last);
+-			if (!qualifiedPackageName.equals(packageName))
+-				continue nextEntry;
+-			int indexOfDot = fileName.lastIndexOf('.');
+-			if (indexOfDot != -1) {
+-				String typeName = fileName.substring(last + 1, indexOfDot);
+-				answers.add(
+-					CharOperation.arrayConcat(
+-						CharOperation.splitOn('/', packageArray),
+-						typeName.toCharArray()));
+-			}
+-		}
+-	}
+-	int size = answers.size();
+-	if (size != 0) {
+-		char[][][] result = new char[size][][];
+-		answers.toArray(result);
+-		return result;
+-	}
+-	return null;
+-}
+-@Override
+-public synchronized char[][] getModulesDeclaringPackage(String qualifiedPackageName, String moduleName) {
+-	if (this.packageCache != null)
+-		return singletonModuleNameIf(this.packageCache.contains(qualifiedPackageName));
+-
+-	this.packageCache = new HashSet<>(41);
+-	this.packageCache.add(Util.EMPTY_STRING);
+-
+-	for (Enumeration<? extends ZipEntry> e = this.zipFile.entries(); e.hasMoreElements(); ) {
+-		char[] entryName = e.nextElement().getName().toCharArray();
+-		int index = CharOperation.indexOf('/', entryName);
+-		if (index != -1) {
+-			char[] folder = CharOperation.subarray(entryName, 0, index);
+-			if (CharOperation.equals(CLASSES, folder)) {
+-				char[] fileName = CharOperation.subarray(entryName, index + 1, entryName.length);
+-				addToPackageCache(new String(fileName), false);
+-			}
+-		}
+-	}
+-	return singletonModuleNameIf(this.packageCache.contains(qualifiedPackageName));
+-}
+-@Override
+-public boolean hasCompilationUnit(String qualifiedPackageName, String moduleName) {
+-	qualifiedPackageName += '/';
+-	for (Enumeration<? extends ZipEntry> e = this.zipFile.entries(); e.hasMoreElements(); ) {
+-		char[] entryName = e.nextElement().getName().toCharArray();
+-		int index = CharOperation.indexOf('/', entryName);
+-		if (index != -1) {
+-			char[] folder = CharOperation.subarray(entryName, 0, index);
+-			if (CharOperation.equals(CLASSES, folder)) {
+-				String fileName = new String(CharOperation.subarray(entryName, index + 1, entryName.length));
+-				if (fileName.startsWith(qualifiedPackageName) && fileName.length() > qualifiedPackageName.length()) {
+-					String tail = fileName.substring(qualifiedPackageName.length());
+-					if (tail.indexOf('/') != -1)
+-						continue;
+-					if (tail.toLowerCase().endsWith(SUFFIX_STRING_class))
+-						return true;
+-				}
+-			}
+-		}
+-	}
+-	return false;
++protected String toClassRootRelativeName(String entryName) {
++	return entryName.startsWith(CLASSES_FOLDER_STRING) ? entryName.substring(CLASSES_FOLDER_STRING.length()) : null;
+ }
+ @Override
+ public String toString() {
+diff --git a/src/main/java/org/eclipse/jdt/internal/compiler/batch/ClasspathMultiReleaseJar.java b/src/main/java/org/eclipse/jdt/internal/compiler/batch/ClasspathMultiReleaseJar.java
+--- a/src/main/java/org/eclipse/jdt/internal/compiler/batch/ClasspathMultiReleaseJar.java
++++ b/src/main/java/org/eclipse/jdt/internal/compiler/batch/ClasspathMultiReleaseJar.java
+@@ -1,3 +1,13 @@
++/*******************************************************************************
++ * Copyright (c) 2026 SonarSource Sàrl.
++ *
++ * This program and the accompanying materials
++ * are made available under the terms of the Eclipse Public License 2.0
++ * which accompanies this distribution, and is available at
++ * https://www.eclipse.org/legal/epl-2.0/
++ *
++ * SPDX-License-Identifier: EPL-2.0
++ *******************************************************************************/
+ package org.eclipse.jdt.internal.compiler.batch;
+ 
+ import java.io.File;
+@@ -21,9 +31,13 @@
+ import org.eclipse.jdt.internal.compiler.util.Util;
+ 
+ public class ClasspathMultiReleaseJar extends ClasspathJar {
++	private static final int VERSIONS_PREFIX_LENGTH = Util.METAINF_VERSIONS.length();
++
+ 	/** Applicable META-INF/versions directory names, sorted in descending order. */
+ 	private List<String> releaseVersions;
+ 	private final int releaseVersion;
++	/** Whether the manifest declares this JAR as multi-release, <code>null</code> until read from the archive. */
++	private Boolean multiRelease;
+ 
+ 	public ClasspathMultiReleaseJar(File file, boolean closeZipFileAtEnd,
+ 			AccessRuleSet accessRuleSet, String destinationPath, String compliance) {
+@@ -50,34 +64,17 @@
+ 	private void initializeMultiReleaseIndex() {
+ 		this.packageCache = new HashSet<>(41);
+ 		this.packageCache.add(Util.EMPTY_STRING);
+-		int prefixLength = Util.METAINF_VERSIONS.length();
+ 		Set<Integer> versions = new HashSet<>();
+-		boolean multiRelease = Util.isMultiRelease(this.zipFile);
+ 		for (Enumeration<? extends ZipEntry> entries = this.zipFile.entries(); entries.hasMoreElements();) {
+-			String fileName = entries.nextElement().getName();
+-			if (multiRelease && fileName.startsWith(Util.METAINF_VERSIONS)) {
+-				int separator = fileName.indexOf('/', prefixLength);
+-				if (separator == -1) {
+-					continue;
+-				}
+-				String versionSegment = fileName.substring(prefixLength, separator);
+-				try {
+-					int version = Integer.parseInt(versionSegment);
+-					if (version < 9 || version > this.releaseVersion) {
+-						continue;
+-					}
+-					// The JAR specification requires N to match {1-9}{0-9}*, excluding signs and leading zeroes.
+-					if (!Integer.toString(version).equals(versionSegment)) {
+-						continue;
+-					}
+-					versions.add(version);
+-					fileName = fileName.substring(separator + 1);
+-				} catch (NumberFormatException e) {
+-					// Ignore malformed version directories as required by the JAR specification.
+-					continue;
+-				}
+-			}
+-			addToPackageCache(fileName, false);
++			String entryName = entries.nextElement().getName();
++			int prefixLength = versionedPrefixLength(entryName);
++			if (prefixLength == -1) {
++				continue;
++			}
++			if (prefixLength > 0) {
++				versions.add(Integer.valueOf(entryName.substring(VERSIONS_PREFIX_LENGTH, prefixLength - 1)));
++			}
++			addToPackageCache(entryName.substring(prefixLength), false);
+ 		}
+ 		List<Integer> sortedVersions = new ArrayList<>(versions);
+ 		sortedVersions.sort(Comparator.reverseOrder());
+@@ -86,6 +83,71 @@
+ 			result.add(version.toString());
+ 		}
+ 		this.releaseVersions = result;
++	}
++
++	private boolean isMultiRelease() {
++		Boolean result = this.multiRelease;
++		if (result == null) {
++			this.multiRelease = result = Boolean.valueOf(Util.isMultiRelease(this.zipFile));
++		}
++		return result.booleanValue();
++	}
++
++	/**
++	 * Answers the length of the <code>META-INF/versions/N/</code> prefix of an entry when <code>N</code> applies to
++	 * the release, <code>0</code> when the entry is not below a version directory of a multi-release JAR, or
++	 * <code>-1</code> when the entry is below a version directory which does not apply and must be ignored.
++	 */
++	private int versionedPrefixLength(String entryName) {
++		if (!entryName.startsWith(Util.METAINF_VERSIONS) || !isMultiRelease()) {
++			return 0;
++		}
++		int separator = entryName.indexOf('/', VERSIONS_PREFIX_LENGTH);
++		if (separator == -1) {
++			return -1;
++		}
++		String versionSegment = entryName.substring(VERSIONS_PREFIX_LENGTH, separator);
++		try {
++			int version = Integer.parseInt(versionSegment);
++			if (version < 9 || version > this.releaseVersion) {
++				return -1;
++			}
++			// The JAR specification requires N to match {1-9}{0-9}*, excluding signs and leading zeroes.
++			if (!Integer.toString(version).equals(versionSegment)) {
++				return -1;
++			}
++		} catch (NumberFormatException e) {
++			// Ignore malformed version directories as required by the JAR specification.
++			return -1;
++		}
++		return separator + 1;
++	}
++
++	/**
++	 * The class files of a multi-release JAR are at its root and in the <code>META-INF/versions/N/</code> folders
++	 * whose <code>N</code> applies to the release. Entries in other version folders are ignored.
++	 */
++	@Override
++	protected String toClassRootRelativeName(String entryName) {
++		int prefixLength = versionedPrefixLength(entryName);
++		return prefixLength == -1 ? null : entryName.substring(prefixLength);
++	}
++
++	@Override
++	public char[][][] findTypeNames(String qualifiedPackageName, String moduleName) {
++		char[][][] typeNames = super.findTypeNames(qualifiedPackageName, moduleName);
++		if (typeNames == null || this.releaseVersions.isEmpty()) {
++			return typeNames;
++		}
++		// a type can be both at the root and in version folders, answer it once
++		Set<String> simpleNames = new HashSet<>();
++		List<char[][]> result = new ArrayList<>(typeNames.length);
++		for (char[][] typeName : typeNames) {
++			if (simpleNames.add(new String(typeName[typeName.length - 1]))) {
++				result.add(typeName);
++			}
++		}
++		return result.size() == typeNames.length ? typeNames : result.toArray(new char[result.size()][][]);
+ 	}
+ 
+ 	@Override
+@@ -149,5 +211,6 @@
+ 	public void reset() {
+ 		super.reset();
+ 		this.releaseVersions = Collections.emptyList();
++		this.multiRelease = null;
+ 	}
+ }
