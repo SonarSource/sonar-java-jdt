@@ -41,7 +41,7 @@ class EclipseLicenseHeaderTest {
      */
     """;
 
-  private static final Pattern ECJ_JAR_NAME = Pattern.compile("(org\\.eclipse\\.jdt\\.core|ecj)-[0-9].*\\.jar");
+  private static final Pattern ECJ_JAR_NAME = Pattern.compile("(org\\.eclipse\\.jdt\\.core(?:\\.compiler\\.batch)?|ecj)-[0-9].*\\.jar");
 
   @TempDir
   Path tmp;
@@ -150,9 +150,9 @@ class EclipseLicenseHeaderTest {
   }
 
   /**
-   * A class is overridden when a copy of it exists in the jar of ECJ: our own classes are in target/classes, so a copy
-   * coming from one of these jars is the original one. The internal compiler classes are not in org.eclipse.jdt.core
-   * but in org.eclipse.jdt:ecj, a transitive dependency. Copies in any other jar are unrelated.
+   * A class is overridden when the original also exists in a JDT dependency JAR. Our own classes are in target/classes.
+   * JDT Core contains the DOM classes. The compiler classes come from ecj in release builds and from
+   * org.eclipse.jdt.core.compiler.batch when packaging a local JDT build.
    */
   static boolean overridesEcjClass(String classResource) throws IOException {
     List<URL> urls = Collections.list(EclipseLicenseHeaderTest.class.getClassLoader().getResources(classResource));
