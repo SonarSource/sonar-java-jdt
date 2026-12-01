@@ -708,9 +708,7 @@ def configure_pom(project, dependencies):
     selected = {(node['groupId'], node['artifactId']) for node in dependencies}
     for dependency in list(existing):
         coordinates = (dependency.findtext('m:groupId', namespaces=NS), dependency.findtext('m:artifactId', namespaces=NS))
-        generated = any(child.tag is ET.Comment and 'Generated from the Eclipse JDT dependency tree.' in (child.text or '')
-                        for child in dependency)
-        if coordinates[0] == 'org.eclipse.jdt' or coordinates in selected or generated:
+        if coordinates[0] == 'org.eclipse.jdt' or coordinates in selected:
             existing.remove(dependency)
     for node in dependencies:
         dependency = ET.SubElement(existing, tag('dependency'))
