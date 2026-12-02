@@ -28,8 +28,10 @@ When a new version of JDT is released, we update the dependency and reapply the 
 
 ## Maintenance tool
 
-[scripts/patchJDT.py](scripts/patchJDT.py) is the command-line tool for maintaining SonarJava's changes to Eclipse JDT.
-It keeps the upstream dependency, the patches, and the patched Java sources consistent when upgrading JDT or changing a fix.
+[scripts/jdt.py](scripts/jdt.py) is the entry point for updating JDT, maintaining SonarJava's patches,
+building the shaded package, and reproducing bugs against an upstream JDT branch.
+`scripts/patch.py` handles patch maintenance and packaging, `scripts/build.py` handles work on upstream
+branches, and `scripts/eclipseDrop.py` imports artifacts from Eclipse.
 
 Most of JDT is packaged directly from Maven dependencies. This repository also contains complete copies of a few upstream classes:
 `ASTParser`, `ClasspathJar`, `ClasspathJmod`, `ClasspathMultiReleaseJar`, `ProblemHandler`, and `ProblemReporter`. Maven compiles these local copies and includes them as
@@ -51,7 +53,7 @@ The files involved have distinct roles:
 For the replacement classes listed in the manifest, the tool enforces this relationship:
 
 ```text
-Published upstream sources + patches applied in series order = checked-in replacement sources
+Pinned upstream sources + patches applied in series order = checked-in replacement sources
 ```
 
 The checked-in replacement sources make ordinary Maven builds and IDE use straightforward. The patches record how to recreate those
@@ -59,23 +61,26 @@ sources and carry the fixes forward to another release. A reconstruction check c
 checked-in copies, catching changes that were made on only one side. Local helpers such as `SystemReleaseClasspath.java` are maintained
 as ordinary project source; they are preserved during upgrades and are not reconstructed from upstream.
 
-The baseline comes from published Maven source JARs, so it corresponds to the binaries being packaged. The tool reads the ECJ
-version from JDT Core's published POM; the two versions can differ (for example, JDT Core `3.47.0` uses ECJ `3.46.100`).
+Release baselines come from Maven Central or the configured Maven repository. The tool reads the ECJ version from JDT Core's
+published POM (for example, Core `3.47.0` uses ECJ `3.46.100`). Preview baselines pin an exact Eclipse build, matching Core
+and ECJ binaries and sources, generated Maven POMs, Platform dependency versions, and the minimum Java version.
 
 Run the tool with Python 3.9+ and Git installed. The examples below assume the repository root as the working directory:
 
-| Command after `python3 scripts/patchJDT.py` | What it does |
+| Command after `python3 scripts/jdt.py` | What it does |
 | --- | --- |
 | `check` | Verifies the current dependency version, pinned artifact checksums, patch list, and exact reconstruction of the replacement sources. Leaves project files untouched. |
-| `update VERSION` | Prepares the given JDT Core release, reapplies and refreshes all patches, then writes the verified sources, patches, baseline metadata, and dependency version back to the project. |
+| `update VERSION` or `update --eclipse-build-url URL` | Reapplies and refreshes the patches for a released JDT version or an Eclipse preview, then writes the verified sources, patches, baseline metadata, and dependency version. |
 | `edit PATCH.patch` | Opens a temporary workspace for changing an existing patch, or appending a new patch. Prints where to edit the Java sources and how to continue. Project files are updated only after continuation succeeds. |
-| `continue WORKSPACE` | Regenerates the pending patch from the edited workspace sources, applies the remaining patches, and writes the complete result back after verification. |
+| `continue WORKSPACE` | Resumes an update, patch edit, or experimental package using the workspace record. |
 | `continue --drop WORKSPACE` | Explicitly removes an empty pending patch, for example when upstream has incorporated the fix, and resumes the remaining patches. |
+| `prepare` | Installs the pinned preview artifacts into the Maven repository used by the next build. |
+| `checkout`, `build`, `test` | Check out and build an upstream JDT branch and run targeted upstream tests. |
+| `package` | Build and test a shaded JAR in a temporary workspace using a release, an Eclipse preview, or a captured local build. |
 
-Run `python3 scripts/patchJDT.py --help` for the command list, or add `--help` after a command for its options.
-The tool changes working-tree files; Git staging, commits, and pushes remain manual. Building the package and validating it in
-SonarJava are separate steps described below. Ordinary Maven builds do not run the maintenance tool; CI runs its reconstruction
-check before building.
+Run `python3 scripts/jdt.py --help` for the command list, or add `--help` after a command for its options.
+The update and edit commands write working-tree files after successful reconstruction. Git staging, commits, and pushes are manual.
+CI runs the reconstruction check and prepares the pinned preview artifacts before Maven.
 
 ## Updating `eclipse.jdt.core`
 
@@ -88,21 +93,21 @@ Compare the `org.eclipse.jdt:org.eclipse.jdt.core` version in [pom.xml](pom.xml)
 
 ```bash
 # Verify the existing dependency, baseline checksums, complete patch series, and generated sources.
-python3 scripts/patchJDT.py check
+python3 scripts/jdt.py check
 
 # Replace 3.47.0 with the target published JDT Core release.
-python3 scripts/patchJDT.py update 3.47.0
+python3 scripts/jdt.py update 3.47.0
 ```
 
-Both commands first read artifacts from `~/.m2/repository`, and download missing ones into a temporary workspace, retrying transient
+For a release baseline, both commands first read artifacts from `~/.m2/repository` and download missing ones into a temporary workspace, retrying transient
 failures (network errors, HTTP 429 and 5xx) up to three times. Downloads come from Maven Central by default. When
 `SONARSOURCE_REPOSITORY_URL` is set, as the `build-maven` action does in CI, they come from that repox repository instead, authenticated
 with `ARTIFACTORY_ACCESS_TOKEN` (and `ARTIFACTORY_USERNAME`) over HTTPS only; use `--repository-url URL` to select another repository
-(credentials are never sent to it). The tool never writes to the local Maven repository. Use `--offline` to require cached artifacts, or
+(credentials are never sent to it). The tool never writes to the local Maven repository for these commands. Use `--offline` to require cached artifacts, or
 `--maven-repo PATH` to select a different local repository. These options follow the command, for example
-`python3 scripts/patchJDT.py check --offline`.
+`python3 scripts/jdt.py check --offline`.
 
-`update` also compares every artifact it is about to pin (including cached ones) with the `.sha1` files published next to it in the
+`update VERSION` also compares its POMs and source JARs (including cached ones) with the `.sha1` files published next to them in the
 repository, so a corrupted or tampered local copy cannot become the new baseline. With `--offline` this verification is impossible and
 the tool prints a warning. `check` additionally verifies that the `maven-shade-plugin` filter for `org.eclipse.jdt:*` in `pom.xml`
 excludes the `.class` and `.java` files of every replacement source, so the shaded jar cannot contain the unpatched upstream classes.
@@ -118,6 +123,29 @@ An update proceeds in a temporary workspace:
 
 Refreshing a patch updates its diff to match the new upstream implementation; it preserves the edits introduced by that patch.
 Successful textual application still needs behavioral validation through the tests and downstream checks described below.
+When switching between upstream lines, a fix already present in the current baseline can be missing
+from the target. For example, 4.42 RC2 includes the archive caching fix from patch `0005`, while the
+Java 28 Y build used below still needs it. Restore the missing change through `edit` and rerun `mvn verify`.
+
+### Adopting an Eclipse preview
+
+Choose a timestamped RC or Y build using the [Eclipse build selection instructions](#package-an-eclipse-preview-build-for-sonarjava).
+Pass its download page URL to `update` to pin the preview in this checkout. After resolving any patch
+conflicts, build with the JDK reported by `prepare --print-java-version` or a newer one; `prepare` itself runs on any JDK.
+
+```bash
+python3 scripts/jdt.py update --eclipse-build-url https://download.eclipse.org/eclipse/downloads/drops4/Y20261125-1500/
+python3 scripts/jdt.py check
+python3 scripts/jdt.py prepare --java-home "$JAVA_HOME"
+mvn verify
+```
+
+`prepare` installs the exact bundles pinned in `patches/upstream.json` into `~/.m2/repository` by default, the only command here
+that writes to the local Maven repository, and warns before replacing a different artifact with the same coordinates. If you use `--maven-repo PATH`,
+pass the same path to Maven with `-Dmaven.repo.local=PATH`. Retain the downloaded preview artifacts in
+`workdir/patched-jdt/eclipse-rc/` if the build needs to remain reproducible after Eclipse removes the
+drop. Point `--rc-cache` at the restored cache and use `--offline` to require the retained files.
+Use `update VERSION` to return to a published release.
 
 ### Resolving an upgrade conflict
 
@@ -131,7 +159,7 @@ the pending patch. Application uses `git apply --check` before `git apply`, with
 4. Resume with:
 
 ```bash
-python3 scripts/patchJDT.py continue WORKSPACE
+python3 scripts/jdt.py continue WORKSPACE
 ```
 
 Printed continuation commands use the current Python interpreter and absolute paths, so they can be run from any directory.
@@ -139,7 +167,7 @@ The tool refreshes only the pending patch and then applies the remaining patches
 If upstream has incorporated a patch completely, leave `work/` identical to `before/` for that step and explicitly remove it with:
 
 ```bash
-python3 scripts/patchJDT.py continue --drop WORKSPACE
+python3 scripts/jdt.py continue --drop WORKSPACE
 ```
 
 An empty pending patch is otherwise an error, so accidentally continuing an unresolved conflict cannot silently discard a fix.
@@ -147,14 +175,7 @@ To abandon a staged update, discard its temporary workspace; project files are u
 
 ### Develop and test upstream JDT locally
 
-A second tool, `scripts/localJDT.py`, supports developing and testing upstream JDT locally.
-
-The two tools in `scripts/` have separate responsibilities:
-
-| Tool | Responsibility |
-| --- | --- |
-| `scripts/localJDT.py` | Clone JDT, select a branch, build its working tree, and run tests. |
-| `scripts/patchJDT.py` | Obtain released or locally built artifacts, maintain/apply our patches, and build and test the shaded package. |
+Use the `checkout`, `build`, and `test` commands to develop upstream JDT and reproduce bugs on a specific branch.
 
 Install Python 3.9+, Git, and Maven. The current `BETA_JAVA28` branch requires Java 25
 or newer; set `JAVA_HOME` accordingly. Packaging published releases normally needs
@@ -165,13 +186,13 @@ and workspaces are resolved relative to the scripts, independently of your curre
 
 ```bash
 # Clone and create a local tracking branch, without building:
-python3 scripts/localJDT.py checkout BETA_JAVA28
+python3 scripts/jdt.py checkout BETA_JAVA28
 
 # Build the branch, including local commits and uncommitted changes:
-python3 scripts/localJDT.py build BETA_JAVA28 --java-home "$JAVA_HOME"
+python3 scripts/jdt.py build BETA_JAVA28 --java-home "$JAVA_HOME"
 
 # After editing the checkout, rebuild its current branch or detached revision:
-python3 scripts/localJDT.py build --java-home "$JAVA_HOME"
+python3 scripts/jdt.py build --java-home "$JAVA_HOME"
 ```
 
 The checkout is in `workdir/local-jdt/eclipse.jdt.core`. Existing local branches and edits
@@ -185,7 +206,7 @@ Edit sources and add regression tests directly in that checkout. To run a target
 upstream compiler regression suite:
 
 ```bash
-python3 scripts/localJDT.py test \
+python3 scripts/jdt.py test \
   --test org.eclipse.jdt.core.tests.compiler.regression.ConditionalExpressionTest \
   --compliance 25 --java-home "$JAVA_HOME"
 ```
@@ -195,7 +216,7 @@ python3 scripts/localJDT.py test \
 tests; the `test` command runs them explicitly. It uses the same private Maven repository
 as the build, so build first to install the needed local artifacts.
 
-Both tools accept `--java-home /absolute/path/to/jdk` on build/test/package commands.
+The CLI accepts `--java-home /absolute/path/to/jdk` on build/test/package commands.
 This is useful when Python version-manager shims overwrite `JAVA_HOME`. For ordinary
 release-maintenance commands (`check`, `edit`, `update`, `continue`), no Java invocation is needed.
 
@@ -204,16 +225,16 @@ in `~/.m2/repository`. The first build may download dependencies again. Each run
 a `workdir/local-jdt/build-*/` directory with `build.log`, `build.json`, and immutable
 copies of the Core/compiler-batch binaries, matching source JARs, and POMs. The build
 record captures the revision, working-tree status, input hashes, artifact coordinates,
-and checksums. It is the interface between the two scripts; packaging never invokes
-`localJDT.py` or accesses the live checkout. Upstream test logs are retained under
+and checksums. The `package --local-build` command consumes this record and its
+captured artifacts. Upstream test logs are retained under
 `workdir/local-jdt/test-*/tests.log`.
 
 #### Package and test a captured local build
 
-Use the build directory printed by `localJDT.py`:
+Use the build directory printed by `jdt.py build`:
 
 ```bash
-python3 scripts/patchJDT.py package \
+python3 scripts/jdt.py package \
   --local-build workdir/local-jdt/build-EXAMPLE \
   --java-home "$JAVA_HOME"
 ```
@@ -226,7 +247,7 @@ inputs are rejected. Further upstream edits require a new local build record.
 To test packaging directly against a published Core version instead:
 
 ```bash
-python3 scripts/patchJDT.py package --version 3.47.0 --java-home "$JAVA_HOME"
+python3 scripts/jdt.py package --version 3.47.0 --java-home "$JAVA_HOME"
 ```
 
 The release path obtains matching Core and ECJ binaries, source JARs, and POMs, resolving
@@ -259,9 +280,60 @@ Each packaging workspace retains:
 - `packaging.json`: patch progress, conflict resolutions, dependencies, and final status;
 - `install.log`, `dependencies.log`, and `packaging.log`: Maven output.
 
-The local baseline is recorded separately from the tracked release-only
-`patches/upstream.json`. Do not run release `check` against the experimental overlay or
-copy its POM back into this repository.
+The experimental baseline lives in the workspace's `input.json`. Run `check` in the
+repository to verify the baseline pinned by `patches/upstream.json`.
+
+#### Package an Eclipse preview build for SonarJava
+
+Start on the [Eclipse Project Downloads page](https://download.eclipse.org/eclipse/downloads/).
+
+- To test an **Eclipse release candidate**, open **Stable Builds** and choose an entry marked
+  `RC` for the Eclipse release you want to test, such as **4.42 RC2**. Its download page has a
+  timestamped identifier such as `S-4.42RC2-202611252300`.
+- To test **JDT support for an upcoming Java version**, open **Beta Java Builds** and choose a
+  `Y` build. Check the heading on the build's download page for the target Java version.
+  For example, `Y20261125-1500` is labeled **Beta Java 28 Build**.
+
+Copy the build's download page URL under `https://download.eclipse.org/eclipse/downloads/drops4/`.
+If it ends in `index.html`, use the containing directory URL. Pass that URL to `--eclipse-build-url`.
+The script derives the build-specific p2 URL, verifies the matching JDT Core and ECJ binaries and
+sources against Eclipse's checksums, and runs the same patching and packaging workflow as for a
+published release. Both example builds below require Java 25 or newer.
+
+```bash
+python3 scripts/jdt.py package \
+  --eclipse-build-url https://download.eclipse.org/eclipse/downloads/drops4/S-4.42RC2-202611252300/ \
+  --java-home "$JAVA_HOME"
+
+python3 scripts/jdt.py package \
+  --eclipse-build-url https://download.eclipse.org/eclipse/downloads/drops4/Y20261125-1500/ \
+  --java-home "$JAVA_HOME"
+```
+
+If a patch conflicts, resolve it in the packaging workspace and run `continue` as described below.
+For 4.42 RC2, patch `0005` only needs to add the EPL header to `ClasspathMultiReleaseJar.java` in the
+workspace. The RC already contains the caching fix.
+The workspace contains the captured JARs and POMs for retries. To start a new package after Eclipse
+removes a drop, retain `workdir/patched-jdt/eclipse-rc/<drop-id>/` from a successful online import and use
+`--offline`. This also requires cached Maven dependencies and plugins. Use `--rc-cache PATH` to point
+to another parent directory containing the retained drop.
+
+After the build passes, install the shaded JAR from the printed `packaging/target` directory in the
+Maven repository SonarJava uses. Give it a drop-qualified version so Maven can distinguish it from
+other builds of `jdt-package`. For Eclipse 4.42 RC2 on the 1.12 development branch, for example:
+
+```bash
+mvn org.apache.maven.plugins:maven-install-plugin:3.1.4:install-file \
+  -Dfile=WORKSPACE/packaging/target/jdt-package-1.12-SNAPSHOT.jar \
+  -DgroupId=org.sonarsource.java -DartifactId=jdt-package \
+  -Dversion=1.12-eclipse-S-4.42RC2-202611252300 -Dpackaging=jar -DgeneratePom=true
+```
+
+In SonarJava, use that version for `jdt-package` in `java-frontend/pom.xml`. With the test-source
+fixtures already built, run `mvn -pl java-frontend -am test` with a compatible JDK.
+Use a JDK that supports the desired source level when testing a new Java feature. The JVM that
+loads the shaded JAR must also support its classfiles, which can require a newer JDK than
+SonarJava's regular build. See the [SonarJava testing instructions](https://github.com/SonarSource/sonar-java#testing).
 
 #### Resolve an experimental packaging conflict
 
@@ -269,13 +341,13 @@ Inspect the named patch in `WORKSPACE/packaging/patches/` and edit the affected 
 files under `WORKSPACE/packaging/src/`. Then continue:
 
 ```bash
-python3 scripts/patchJDT.py continue-package WORKSPACE --java-home "$JAVA_HOME"
+python3 scripts/jdt.py continue WORKSPACE --java-home "$JAVA_HOME"
 ```
 
 Only the pending patch in that workspace is refreshed, then later patches are applied
 and the shaded package is rebuilt and tested. If upstream already contains the fix,
 leave that step's sources identical to `before/` and explicitly drop it from the
-experimental series with `continue-package WORKSPACE --drop`.
+experimental series with `continue WORKSPACE --drop`.
 
 The same continuation command retries a failed packaging build after fixing staged
 helpers or configuration. If an offline run lacks dependencies, add `--online` to the
@@ -293,9 +365,9 @@ POMs and source JARs, and the mapping from upstream sources to local replacement
 Maintain existing patches through a temporary edit session:
 
 ```bash
-python3 scripts/patchJDT.py edit 0004-select-system-release-api.patch
+python3 scripts/jdt.py edit 0004-select-system-release-api.patch
 # Edit the files under the printed WORKSPACE/work/ and, if needed, the patch description.
-python3 scripts/patchJDT.py continue WORKSPACE
+python3 scripts/jdt.py continue WORKSPACE
 ```
 
 For a new behavior, pass a new patch filename to `edit`; it is appended after all existing patches. Supply a meaningful patch header
@@ -310,7 +382,7 @@ exclusions before starting a patch edit session. This makes the new file part of
 Before submitting a change, run:
 
 ```bash
-python3 scripts/patchJDT.py check
+python3 scripts/jdt.py check
 mvn verify
 ```
 

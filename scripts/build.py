@@ -1,20 +1,14 @@
-#!/usr/bin/env python3
 """Clone, build, and run upstream tests on a local JDT development checkout."""
-import argparse
 import os
 from pathlib import Path
 import re
 import shutil
-import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
-from common import ROOT, WorkflowError, check_jdk, maven, run, save_json, select_jdk, sha256
+from common import BATCH, CORE, NS, WorkflowError, maven, run, save_json, sha256
 
 UPSTREAM = 'https://github.com/eclipse-jdt/eclipse.jdt.core.git'
-CORE = 'org.eclipse.jdt.core'
-BATCH = 'org.eclipse.jdt.core.compiler.batch'
-NS = {'m': 'http://maven.apache.org/POM/4.0.0'}
 
 def git(checkout, *arguments, check=True):
     return run(['git', *arguments], checkout, capture=True, check=check)
@@ -98,7 +92,6 @@ def collect_artifacts(checkout, repository, workspace):
     return artifacts
 
 def build(checkout, workdir, settings, repository):
-    check_jdk()
     workspace = Path(tempfile.mkdtemp(prefix='build-', dir=workdir))
     provenance = {'schemaVersion': 1, 'checkout': str(checkout), 'repository': str(repository), 'input': input_snapshot(checkout),
                   'status': 'building'}
@@ -120,8 +113,7 @@ def build(checkout, workdir, settings, repository):
         raise
     return workspace, provenance
 
-def test_checkout(checkout, workdir, settings, repository, test, compliance=25, module='org.eclipse.jdt.core.tests.compiler'):
-    check_jdk()
+def test_checkout(checkout, workdir, settings, repository, test, compliance, module):
     directory = (checkout / module).resolve()
     if Path(module).is_absolute() or not directory.is_relative_to(checkout.resolve()) or not directory.is_dir():
         raise WorkflowError('The test module must be a directory inside the JDT checkout')
@@ -130,46 +122,3 @@ def test_checkout(checkout, workdir, settings, repository, test, compliance=25, 
     run(maven(settings, repository) + ['verify', '-Dtest=' + test,
         '-Dtycho.surefire.argLine=-Dcompliance=' + str(compliance)], directory, workspace / 'tests.log')
     return workspace
-
-
-def main(argv=None, root=ROOT):
-    arguments = list(sys.argv[1:] if argv is None else argv)
-    if not arguments:
-        arguments = ['build']
-    elif arguments[0] not in ('build', 'test', 'checkout', '-h', '--help') and not arguments[0].startswith('-'):
-        arguments.insert(0, 'build')
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest='command', required=True)
-    for name in ('checkout', 'build', 'test'):
-        command = commands.add_parser(name)
-        command.add_argument('branch', nargs='?', help='Select a local branch, creating a tracking branch if absent')
-        command.add_argument('--fetch', action='store_true', help='Fetch without moving or merging local branches')
-        command.add_argument('--java-home', type=Path, help='Override JAVA_HOME, including version-manager shims')
-        if name == 'test':
-            command.add_argument('--test', required=True, help='Upstream test class, optionally Class#method')
-            command.add_argument('--compliance', type=int, default=25)
-            command.add_argument('--module', default='org.eclipse.jdt.core.tests.compiler')
-    args = parser.parse_args(arguments)
-    select_jdk(args.java_home)
-    workdir = root / 'workdir/local-jdt'
-    repository = workdir / 'm2'
-    settings = root / 'scripts/jdt-settings.xml'
-    try:
-        workdir.mkdir(parents=True, exist_ok=True)
-        if args.command != 'checkout':
-            check_jdk()
-        checkout = prepare_checkout(workdir, args.branch, args.fetch)
-        if args.command == 'build':
-            workspace, _ = build(checkout, workdir, settings, repository)
-            print(f'Build record for patchJDT.py: {workspace / "build.json"}')
-        elif args.command == 'test':
-            test_checkout(checkout, workdir, settings, repository, args.test, args.compliance, args.module)
-        print(f'JDT checkout: {checkout}')
-        return 0
-    except (WorkflowError, OSError, ValueError, KeyError, ET.ParseError) as error:
-        print(f'Error: {error}', file=sys.stderr)
-        return 1
-
-
-if __name__ == '__main__':
-    sys.exit(main())
