@@ -1,22 +1,63 @@
-"""Process and Maven utilities shared by the independent JDT command-line tools."""
+"""Utilities shared by the JDT maintenance workflows."""
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
 import re
 import shlex
 import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
+RETRY_DELAYS = (1, 2, 4)  # seconds to wait before each retry of a failed download
+CORE = 'org.eclipse.jdt.core'
+BATCH = 'org.eclipse.jdt.core.compiler.batch'
+NS = {'m': 'http://maven.apache.org/POM/4.0.0'}
+RELEASE_VERSION = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+')
 
 class WorkflowError(Exception):
     pass
 
+def resume_workspace(root, args, resume_update, resume_package):
+    workspace = args.workspace.resolve()
+    if (workspace / 'state.json').is_file():
+        if args.online or args.offline or args.java_home:
+            raise WorkflowError('--online, --offline and --java-home apply to packaging workspaces')
+        resume_update(root, workspace, args.drop)
+    elif (workspace / 'input.json').is_file():
+        resume_package(root, workspace, args)
+    else:
+        raise WorkflowError(f'No resumable JDT workspace found at {workspace}')
+
+def stage_file(path, data, mode=0o644):
+    """Write data to a new temporary file next to path; the caller replaces path with it and removes it on failure."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(prefix='.jdt-', dir=path.parent)
+    staged = Path(temporary)
+    try:
+        with os.fdopen(descriptor, 'wb') as output:
+            output.write(data)
+        os.chmod(staged, mode)
+    except BaseException:
+        staged.unlink(missing_ok=True)
+        raise
+    return staged
+
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
+def json_bytes(value):
+    return (json.dumps(value, indent=2) + '\n').encode('utf-8')
+
+def read_json(path):
+    return json.loads(path.read_text(encoding='utf-8'))
+
 def save_json(path, value):
-    path.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
+    path.write_bytes(json_bytes(value))
 
 def run(command, directory, log=None, capture=False, check=True):
     # IDE-provided Git variables must not redirect commands to another checkout.
@@ -52,10 +93,32 @@ def check_jdk(minimum=25):
         raise WorkflowError(f'This command requires JAVA_HOME to select Java {minimum} or newer')
 
 def maven(settings, repository):
-    return ['mvn.cmd' if os.name == 'nt' else 'mvn', '--batch-mode', '--no-snapshot-updates',
-            '--settings', str(settings), '-Dmaven.repo.local=' + str(repository), '-Dskip-sonarsource-repo=true']
+    command = ['mvn.cmd' if os.name == 'nt' else 'mvn', '--batch-mode', '--no-snapshot-updates']
+    if settings:
+        command.extend(['--settings', str(settings), '-Dskip-sonarsource-repo=true'])
+    return command + ['-Dmaven.repo.local=' + str(repository)]
 
 def select_jdk(home):
     if home:
         os.environ['JAVA_HOME'] = str(home.resolve())
         os.environ['PATH'] = str(home.resolve() / 'bin') + os.pathsep + os.environ.get('PATH', '')
+
+def download(url, authorization=None):
+    """Download with retries on transient failures (network errors, timeouts, HTTP 429 and 5xx)."""
+    request = urllib.request.Request(url)
+    if authorization:
+        # Unredirected: never forward credentials if the repository redirects to another host.
+        request.add_unredirected_header("Authorization", authorization)
+    for delay in (*RETRY_DELAYS, None):
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if error.code != 429 and error.code < 500:
+                raise WorkflowError(f"Cannot download {url}: HTTP {error.code}") from error
+            failure = f"HTTP {error.code}"
+        except (OSError, http.client.HTTPException) as error:
+            failure = str(error)
+        if delay is None:
+            raise WorkflowError(f"Cannot download {url} after {len(RETRY_DELAYS) + 1} attempts: {failure}")
+        time.sleep(delay)

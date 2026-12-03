@@ -32,8 +32,27 @@ jobs:
       - uses: SonarSource/ci-github-actions/config-maven@v2
         with:
           artifactory-reader-role: private-reader
+      - &select-preview-jdk
+        name: Select the JDK for an Eclipse preview
+        run: |
+          java_version="$(python3 scripts/jdt.py prepare --print-java-version)"
+          if [ -n "$java_version" ]; then
+            mise install "java@$java_version"
+            java_home="$(mise where "java@$java_version")"
+            echo "JAVA_HOME=$java_home" >> "$GITHUB_ENV"
+            echo "$java_home/bin" >> "$GITHUB_PATH"
+            # mise.toml pins Java 21: keep any later mise activation on the same JDK.
+            echo "MISE_JAVA_VERSION=$java_version" >> "$GITHUB_ENV"
+          fi
+      - name: Verify the selected JDK
+        if: env.MISE_JAVA_VERSION != ''
+        run: |
+          mvn --version
+          mvn --version | grep -F "Java version: ${MISE_JAVA_VERSION}"
       - name: Verify JDT patch series
-        run: python3 scripts/patchJDT.py check
+        run: python3 scripts/jdt.py check
+      - name: Prepare pinned Eclipse artifacts
+        run: python3 scripts/jdt.py prepare
       - uses: SonarSource/ci-github-actions/build-maven@v2
         id: build-step
         with:
@@ -73,6 +92,12 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: build-output-${{ needs.build.outputs.build-number }}
+      - uses: SonarSource/ci-github-actions/config-maven@v2
+        with:
+          artifactory-reader-role: private-reader
+      - *select-preview-jdk
+      - name: Prepare pinned Eclipse artifacts
+        run: python3 scripts/jdt.py prepare
       - uses: SonarSource/ci-github-actions/build-maven@v2
         with:
           deploy: false
