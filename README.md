@@ -61,9 +61,15 @@ sources and carry the fixes forward to another release. A reconstruction check c
 checked-in copies, catching changes that were made on only one side. Local helpers such as `SystemReleaseClasspath.java` are maintained
 as ordinary project source; they are preserved during upgrades and are not reconstructed from upstream.
 
-Release baselines come from Maven Central or the configured Maven repository. The tool reads the ECJ version from JDT Core's
-published POM (for example, Core `3.47.0` uses ECJ `3.46.100`). Preview baselines pin an exact Eclipse build, matching Core
-and ECJ binaries and sources, generated Maven POMs, Platform dependency versions, and the minimum Java version.
+- **Release baselines** use official JDT releases from Maven Central or the configured Maven repository. The tool reads the
+  matching ECJ version from JDT Core's published POM. For example, Core `3.47.0` uses ECJ `3.46.100`.
+  See [JDT Core releases](https://central.sonatype.com/artifact/org.eclipse.jdt/org.eclipse.jdt.core) and
+  [ECJ releases](https://central.sonatype.com/artifact/org.eclipse.jdt/ecj) on Maven Central.
+- **Preview baselines** use timestamped Eclipse drops for release candidates (`RC`) or builds from branches that add support for
+  upcoming Java versions (`Y` builds). Each baseline pins the exact build, matching Core and ECJ binaries and sources, generated
+  Maven POMs, Platform dependency versions, and the minimum Java version. See the
+  [Eclipse 4.42 RC2 drop](https://download.eclipse.org/eclipse/downloads/drops4/S-4.42RC2-202611252300/) and the
+  [Beta Java 28 drop](https://download.eclipse.org/eclipse/downloads/drops4/Y20261125-1500/).
 
 Run the tool with Python 3.9+ and Git installed. The examples below assume the repository root as the working directory:
 
