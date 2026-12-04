@@ -153,6 +153,22 @@ pass the same path to Maven with `-Dmaven.repo.local=PATH`. Retain the downloade
 drop. Point `--rc-cache` at the restored cache and use `--offline` to require the retained files.
 Use `update VERSION` to return to a published release.
 
+### GitHub Actions update
+
+Run [Update packaged JDT](.github/workflows/jdt-update.yml) from the default branch and fill in exactly one input.
+
+- Use `version` for a published JDT Core version, such as `3.48.0`. Use the same input to return from a preview to a release.
+- Use `eclipse_build_url` for the [download page of a timestamped Eclipse RC or Y build](#package-an-eclipse-preview-build-for-sonarjava).
+
+The workflow reconstructs the patches and runs `mvn verify` before opening a PR. For previews it selects the required JDK and
+installs the pinned JDT Core and ECJ artifacts before the Maven build. If a patch conflicts, the workflow opens a draft, applies
+the `gitar-managed` label, and comments with the exact update command and the failed run. Gitar recreates the workspace and
+pushes the completed update to the same PR. The workflow checks the selected source, reconstructs the patches, and runs Maven
+verification again before marking the draft ready for review.
+
+Eclipse can remove preview drops. If a preview must remain reproducible after removal, retain its verified drop cache as
+described under [Adopting an Eclipse preview](#adopting-an-eclipse-preview) and make it available to CI and Gitar.
+
 ### Resolving an upgrade conflict
 
 If a patch cannot be applied, the command exits unsuccessfully and prints the retained workspace path. Project files have not been
@@ -170,6 +186,8 @@ python3 scripts/jdt.py continue WORKSPACE
 
 Printed continuation commands use the current Python interpreter and absolute paths, so they can be run from any directory.
 The tool refreshes only the pending patch and then applies the remaining patches in order. A later conflict pauses in the same way.
+`update` and `continue` exit with code 3 when a staged patch cannot apply. Pass `--conflict-file PATH` to write a JSON object
+containing the absolute `workspace` path and the pending `patch` filename on that exit.
 If upstream has incorporated a patch completely, leave `work/` identical to `before/` for that step and explicitly remove it with:
 
 ```bash
