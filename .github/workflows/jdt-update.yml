@@ -89,11 +89,6 @@ jobs:
         with:
           version: 2026.11.14
           persist_github_token: false
-      - &configure-maven
-        uses: SonarSource/ci-github-actions/config-maven@v2
-        if: steps.validate.outcome == 'success'
-        with:
-          artifactory-reader-role: private-reader
       - &select-preview-jdk
         name: Select the JDK for an Eclipse preview
         if: steps.validate.outcome == 'success'
@@ -106,6 +101,16 @@ jobs:
             echo "$java_home/bin" >> "$GITHUB_PATH"
             echo "MISE_JAVA_VERSION=$java_version" >> "$GITHUB_ENV"
           fi
+      # config-maven resolves project dependencies when it reads project.version.
+      - &prepare-preview
+        name: Install pinned Eclipse preview artifacts
+        if: steps.validate.outcome == 'success'
+        run: python3 scripts/jdt.py prepare
+      - &configure-maven
+        uses: SonarSource/ci-github-actions/config-maven@v2
+        if: steps.validate.outcome == 'success'
+        with:
+          artifactory-reader-role: private-reader
       - &verify-upgrade
         name: Verify JDT upgrade
         if: steps.validate.outcome == 'success'
@@ -114,7 +119,6 @@ jobs:
             mvn --version | grep -F "Java version: ${MISE_JAVA_VERSION}"
           fi
           python3 scripts/jdt.py check
-          python3 scripts/jdt.py prepare
           mvn -B verify
 
       - name: Fetch PR publishing token
@@ -128,7 +132,7 @@ jobs:
       - name: Open update PR or request Gitar repair
         if: steps.prepare.outputs.target != ''
         env:
-          GH_TOKEN: ${{ fromJSON(steps.secrets.outputs.vault).github_pr_token }}
+          GH_TOKEN: ${{ fromJSON(steps.secrets.outputs.vault || '{}').github_pr_token }}
           GH_PUSH_TOKEN: ${{ github.token }}
           BASE_BRANCH: ${{ github.event_name == 'pull_request' && github.head_ref || github.event.repository.default_branch }}
           JDT_UPDATE_BRANCH_PREFIX: ${{ github.event_name == 'pull_request' && format('automation/jdt-test-{0}/', github.event.pull_request.number) || 'automation/jdt-' }}
@@ -137,7 +141,9 @@ jobs:
           PENDING_PATCH: ${{ steps.prepare.outputs.pending_patch }}
           ECJ_VERSION: ${{ steps.validate.outputs.ecj_version }}
           CHANGED_PATCHES: ${{ steps.validate.outputs.changed_patches }}
-        run: python3 scripts/ciUpdate.py publish "$JDT_TARGET"
+        run: |
+          : "${GH_TOKEN:?Vault did not return the PR publishing token}"
+          python3 scripts/ciUpdate.py publish "$JDT_TARGET"
 
   verify-repair:
     if: >-
@@ -189,8 +195,9 @@ jobs:
           python3 "$validation/ciUpdate.py" validate -- "${UPDATE_BRANCH#"$prefix"}" "$BASE_SHA"
           echo "branch_prefix=$prefix" >> "$GITHUB_OUTPUT"
       - *setup-mise
-      - *configure-maven
       - *select-preview-jdk
+      - *prepare-preview
+      - *configure-maven
       - *verify-upgrade
 
   ready:
@@ -211,7 +218,7 @@ jobs:
         with: *pr-token
       - name: Mark verified draft ready for review
         env:
-          GH_TOKEN: ${{ fromJSON(steps.secrets.outputs.vault).github_pr_token }}
+          GH_TOKEN: ${{ fromJSON(steps.secrets.outputs.vault || '{}').github_pr_token }}
           BASE_BRANCH: ${{ github.base_ref }}
           JDT_UPDATE_BRANCH_PREFIX: ${{ needs.verify-repair.outputs.branch_prefix }}
           JDT_TARGET: ${{ needs.verify-repair.outputs.target }}
@@ -220,4 +227,6 @@ jobs:
           CHANGED_PATCHES: ${{ needs.verify-repair.outputs.changed_patches }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           VERIFIED_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 scripts/ciUpdate.py ready "$JDT_TARGET" "$PR_NUMBER" "$VERIFIED_SHA"
+        run: |
+          : "${GH_TOKEN:?Vault did not return the PR publishing token}"
+          python3 scripts/ciUpdate.py ready "$JDT_TARGET" "$PR_NUMBER" "$VERIFIED_SHA"
