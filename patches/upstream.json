@@ -1,15 +1,33 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
+  "eclipseDrop": {
+    "dropId": "Y20261125-1500",
+    "dropUrl": "https://download.eclipse.org/eclipse/downloads/drops4/Y20261125-1500/",
+    "releaseShort": "4.42",
+    "p2Url": "https://download.eclipse.org/eclipse/updates/4.42-Y-builds/Y20261125-1500/",
+    "platformDependencies": {
+      "org.eclipse.core.resources": "3.24.100",
+      "org.eclipse.core.runtime": "3.35.0",
+      "org.eclipse.core.filesystem": "1.11.500",
+      "org.eclipse.text": "3.14.800",
+      "org.eclipse.team.core": "3.10.1100"
+    },
+    "minimumJava": 25
+  },
   "artifacts": {
     "org.eclipse.jdt.core": {
-      "version": "3.47.0",
-      "pomSha256": "d841643a8f8f7c9dd7ef620c0f5f8410bec3972cbf4681d57619468fa0ef05b9",
-      "sourcesSha256": "ab81af3f5e72769aded99c9f1c38b1d6be72519bc48c16b0c8a8e9819b62da52"
+      "bundleVersion": "3.48.50.v20261124-0326",
+      "version": "3.48.50-eclipse-Y20261125-1500",
+      "binarySha256": "7c649dab6e0357b30c06f70666cc93541d8cab77cd51f4d2562d1ef0450420fd",
+      "sourcesSha256": "c5b23d1b25d43d3aad98ccea3ee1846310ecb977fed940be4037b9a2a533e04d",
+      "pomSha256": "71a7b118eeda03f408949fa4905afd70af438158aaa62d2df7379e94329cbb76"
     },
     "ecj": {
-      "version": "3.46.100",
-      "pomSha256": "50a270320ca657880652701a48fe566210bc1a97bd833fdd888b5e341867c083",
-      "sourcesSha256": "e27368e8dd83da80575cd5dfd50f60078fb638b69a10e427284686c2eaa34e1c"
+      "bundleVersion": "3.47.50.v20261124-0326",
+      "version": "3.47.50-eclipse-Y20261125-1500",
+      "binarySha256": "ca18fe152a08abff451df75032cb25ef88af3278b8407486c658d54010c65510",
+      "sourcesSha256": "fcb4df9cd5843dbcdbf139914f6c12efb5b21ceb3d4aa4988c5e65885ef7ed1a",
+      "pomSha256": "9b94cbd7107cff1874361dc82e2550bb5883be9d7e8dcd0231ba14be58017a6c"
     }
   },
   "files": [

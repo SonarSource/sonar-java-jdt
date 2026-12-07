@@ -43,7 +43,7 @@ diff --git a/src/main/java/org/eclipse/jdt/internal/compiler/problem/ProblemHand
 diff --git a/src/main/java/org/eclipse/jdt/internal/compiler/problem/ProblemReporter.java b/src/main/java/org/eclipse/jdt/internal/compiler/problem/ProblemReporter.java
 --- a/src/main/java/org/eclipse/jdt/internal/compiler/problem/ProblemReporter.java
 +++ b/src/main/java/org/eclipse/jdt/internal/compiler/problem/ProblemReporter.java
-@@ -12442,6 +12442,6 @@
+@@ -12536,6 +12536,6 @@
   * </ul></ul>
   */
  public void close() {
