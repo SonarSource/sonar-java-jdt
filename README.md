@@ -166,8 +166,9 @@ the `gitar-managed` label, and comments with the exact update command and a link
 pushes the completed update to the same PR. The workflow checks the selected source, reconstructs the patches, and runs Maven
 verification again before marking the draft ready for review.
 
-Eclipse can remove preview drops. If a preview must remain reproducible after removal, retain its verified drop cache as
-described under [Adopting an Eclipse preview](#adopting-an-eclipse-preview) and make it available to CI and Gitar.
+Eclipse can remove preview drops. The workflow downloads the drop on every run, so it can only update to or verify a preview
+while Eclipse still publishes it. To keep a removed preview reproducible locally, retain its verified drop cache as described
+under [Adopting an Eclipse preview](#adopting-an-eclipse-preview).
 
 ### Resolving an upgrade conflict
 
