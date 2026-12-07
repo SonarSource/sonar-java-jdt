@@ -212,14 +212,15 @@ def publish(target):
     base = os.environ["BASE_BRANCH"]
     patch = os.environ["PENDING_PATCH"]
     matches = gh_api("pulls", "--method", "GET", "-f", f"head={owner}:{branch}", "-f", f"base={base}", "-f", "state=all")
-    if matches:
-        pr = next((pr for pr in matches if pr["state"] == "open"), matches[0])
-        if pr["state"] != "open":
-            print(f"PR already closed or merged: {pr['html_url']}")
-            return
+    pr = next((pr for pr in matches if pr["state"] == "open"), None)
+    if pr is not None:
         if not owned(pr):
             raise ecj.PatchError(f"Existing PR is outside JDT update automation: {pr['html_url']}")
     else:
+        merged = next((pr for pr in matches if pr["merged_at"]), None)
+        if merged is not None:
+            print(f"PR already merged: {merged['html_url']}")
+            return
         push_branch(branch)
         body = (f"{PR_MARKER}\n\n"
                 f"JDT Core update to `{target}` stopped on `{patch}`. [Update run]({run_url()}).{note}"
