@@ -145,17 +145,18 @@ def verified_body(target):
 
 
 def push_branch(branch):
-    subprocess.run(["gh", "auth", "setup-git", "--hostname", "github.com"], check=True)
+    git_env = {**os.environ, "GH_TOKEN": os.environ["GH_PUSH_TOKEN"]}
+    git = ["git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"]
     ref = f"refs/heads/{branch}"
-    if output("git", "ls-remote", "--heads", "origin", ref):
-        subprocess.run(["git", "fetch", "origin", ref], check=True)
+    if subprocess.check_output([*git, "ls-remote", "--heads", "origin", ref], env=git_env):
+        subprocess.run([*git, "fetch", "origin", ref], env=git_env, check=True)
         subprocess.run(["git", "diff", "--exit-code", "FETCH_HEAD", "--"], check=True)
         return
     subprocess.run(["git", "-c", "user.name=github-actions[bot]", "-c",
                     "user.email=41898282+github-actions[bot]@users.noreply.github.com",
                     "commit", "--allow-empty", "-am", f"Update JDT Core to {branch.removeprefix(BRANCH_PREFIX)}"], check=True)
     # Require a new ref even if another publisher created the branch after ls-remote.
-    subprocess.run(["git", "push", f"--force-with-lease={ref}:", "origin", f"HEAD:{ref}"], check=True)
+    subprocess.run([*git, "push", f"--force-with-lease={ref}:", "origin", f"HEAD:{ref}"], env=git_env, check=True)
 
 
 def ask_gitar(pr, target, patch):
@@ -170,7 +171,7 @@ def ask_gitar(pr, target, patch):
         time.sleep(5)
     comments = gh_api(f"{issue}/comments", "--paginate", "--slurp")
     if any(REQUEST_MARKER in (comment.get("body") or "")
-           and (comment.get("user") or {}).get("login") == pr["user"]["login"]
+           and (comment.get("user") or {}).get("id") == pr["user"]["id"]
            for page in comments for comment in page):
         return
     conflict = f"The updater stopped on `{patch}`." if patch else "The updater previously encountered a patch conflict."
@@ -197,8 +198,11 @@ def ask_gitar(pr, target, patch):
 
 
 def owned(pr):
-    return (pr["user"]["login"] == f"{os.environ['APP_SLUG']}[bot]"
-            and PR_MARKER in (pr["body"] or ""))
+    if PR_MARKER not in (pr["body"] or ""):
+        return False
+    query = "query($id: ID!) { node(id: $id) { ... on PullRequest { viewerDidAuthor } } }"
+    result = json.loads(output("gh", "api", "graphql", "-f", f"query={query}", "-f", f"id={pr['node_id']}"))
+    return (result["data"]["node"] or {}).get("viewerDidAuthor") is True
 
 
 def publish(target):
