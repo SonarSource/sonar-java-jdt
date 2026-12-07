@@ -11,7 +11,7 @@
 
   <groupId>org.sonarsource.java</groupId>
   <artifactId>jdt-package</artifactId>
-  <version>1.12-SNAPSHOT</version>
+  <version>1.12.0.12435</version>
 
   <name>Eclipse JDT Core Package</name>
   <description>Packaging of Eclipse JDT Core for SonarQube Java Analyzer</description>
@@ -71,7 +71,7 @@
       <dependency>
         <groupId>org.eclipse.jdt</groupId>
         <artifactId>org.eclipse.jdt.core</artifactId>
-        <version>3.47.0</version>
+        <version>3.48.50-eclipse-Y20261125-1500</version>
         <exclusions>
           <exclusion>
             <groupId>org.eclipse.platform</groupId>

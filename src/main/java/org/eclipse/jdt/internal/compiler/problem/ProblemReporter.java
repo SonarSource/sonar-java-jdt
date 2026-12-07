@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (c) 2000, 2025 IBM Corporation and others.
+ * Copyright (c) 2000, 2026 IBM Corporation and others.
  *
  * This program and the accompanying materials
  * are made available under the terms of the Eclipse Public License 2.0
@@ -7,6 +7,10 @@
  * https://www.eclipse.org/legal/epl-2.0/
  *
  * SPDX-License-Identifier: EPL-2.0
+ *
+ * This is an implementation of an early-draft specification developed under the Java
+ * Community Process (JCP) and is made available for testing and evaluation purposes
+ * only. The code is not compatible with any specification of the JCP.
  *
  * Contributors:
  *     IBM Corporation - initial API and implementation
@@ -140,6 +144,8 @@ public class ProblemReporter extends ProblemHandler {
 	private static String RESTRICTED_IDENTIFIER_PERMITS = "RestrictedIdentifierpermits"; //$NON-NLS-1$
 	private static String PERMITS = "permits"; //$NON-NLS-1$
 	private static String PREVIEW_KEYWORD_NON_SEALED = "non-sealed"; //$NON-NLS-1$
+	private static String VALUE = "value"; //$NON-NLS-1$
+	private static String RESTRICTED_IDENTIFIER_VALUE = "RestrictedIdentifiervalue"; //$NON-NLS-1$
 
 	private static Map<String, String> permittedRestrictedKeyWordMap;
 
@@ -149,6 +155,7 @@ public class ProblemReporter extends ProblemHandler {
 		permittedRestrictedKeyWordMap.put(SEALED, RESTRICTED_IDENTIFIER_SEALED);
 		permittedRestrictedKeyWordMap.put(PERMITS, RESTRICTED_IDENTIFIER_PERMITS);
 		permittedRestrictedKeyWordMap.put(PREVIEW_KEYWORD_NON_SEALED, PREVIEW_KEYWORD_NON_SEALED);
+		permittedRestrictedKeyWordMap.put(VALUE, RESTRICTED_IDENTIFIER_VALUE);
 	}
 
 public ProblemReporter(IErrorHandlingPolicy policy, CompilerOptions options, IProblemFactory problemFactory) {
@@ -458,6 +465,7 @@ public static int getIrritant(int problemID) {
 			return CompilerOptions.MissingEnumConstantCase;
 
 		case IProblem.MissingDefaultCase :
+		case IProblem.MissingDefaultCaseWithPatterns :
 		case IProblem.MissingEnumDefaultCase :
 			return CompilerOptions.MissingDefaultCase;
 
@@ -1320,6 +1328,10 @@ public void cannotAssignToFinalField(FieldBinding field, ASTNode location) {
 		nodeSourceEnd(field, location));
 }
 public void cannotAssignToFinalLocal(LocalVariableBinding local, ASTNode location) {
+	if (local instanceof LarvalProxyBinding larvalProxy) {
+		cannotAssignToFinalField(larvalProxy.getLarvalField(), location);
+		return;
+	}
 	int problemId = 0;
 	if ((local.tagBits & TagBits.MultiCatchParameter) != 0) {
 		problemId = IProblem.AssignmentToMultiCatchParameter;
@@ -1579,14 +1591,6 @@ public void caseExpressionMustBeConstant(Expression expression) {
 		expression.sourceStart,
 		expression.sourceEnd);
 }
-public void caseExpressionWrongType(Expression expression, TypeBinding switchBinding, TypeBinding selectorBinding) {
-	this.handle(
-		IProblem.WrongCaseType,
-		new String[] {String.valueOf(switchBinding.readableName()), String.valueOf(selectorBinding.readableName())},
-		new String[] {String.valueOf(switchBinding.shortReadableName()), String.valueOf(selectorBinding.shortReadableName())},
-		expression.sourceStart,
-		expression.sourceEnd);
-}
 public void caseConstantIncompatible(TypeBinding resolvedType, TypeBinding switchType, Expression expression) {
 	this.handle(
 			IProblem.IncompatibleCaseType,
@@ -1594,14 +1598,6 @@ public void caseConstantIncompatible(TypeBinding resolvedType, TypeBinding switc
 			new String[] {String.valueOf(resolvedType.shortReadableName()), String.valueOf(switchType.shortReadableName())},
 			expression.sourceStart,
 			expression.sourceEnd);
-}
-public void caseDefaultPlusTrueAndFalse(ASTNode location) {
-	this.handle(
-			IProblem.DefaultTrueAndFalseCases,
-			NoArgument,
-			NoArgument,
-			location.sourceStart,
-			location.sourceEnd);
 }
 public void classExtendFinalClass(SourceTypeBinding type, TypeReference superclass, TypeBinding superTypeBinding) {
 	String name = new String(type.sourceName());
@@ -2148,6 +2144,10 @@ public void duplicateInitializationOfBlankFinalField(FieldBinding field, ASTNode
 		nodeSourceEnd(field, location));
 }
 public void duplicateInitializationOfFinalLocal(LocalVariableBinding local, ASTNode location) {
+	if (local instanceof LarvalProxyBinding proxy) {
+		duplicateInitializationOfBlankFinalField(proxy.getLarvalField(), location);
+		return;
+	}
 	int problemId = local.isPatternVariable() ? IProblem.PatternVariableRedefined : IProblem.DuplicateFinalLocalInitialization;
 	String[] arguments = new String[] { new String(local.readableName())};
 	this.handle(
@@ -4998,6 +4998,41 @@ public void illegalTypeAnnotationsInStaticMemberAccess(Annotation first, Annotat
 			first.sourceStart,
 			last.sourceEnd);
 }
+public void cantSynchronizeOnValueClass(Expression expression, TypeBinding type) {
+	if (type.isParameterizedType()) {
+		type =  ((ParameterizedTypeBinding)type).actualType();
+	}
+	this.handle(
+		IProblem.IllegalValueInstanceSynchronization,
+		new String[] {new String(type.readableName())},
+		new String[] {new String(type.shortReadableName())},
+		expression.sourceStart,
+		expression.sourceEnd);
+}
+public void valueClassExtendsIdentityClass(SourceTypeBinding type, TypeReference superclassRef, ReferenceBinding superType) {
+	this.handle(
+			IProblem.ValueClassExtendsIdentityClass,
+			new String[] {new String(superType.readableName()), new String(type.sourceName())},
+			new String[] {new String(superType.shortReadableName()), new String(type.sourceName())},
+			superclassRef.sourceStart,
+			superclassRef.sourceEnd);
+}
+public void synchronizedInstanceMethodIllegalInValueClass(AbstractMethodDeclaration method) {
+	   this.handle(
+	       IProblem.IllegalSynchronizedInstanceMethod,
+	       new String[] { new String(method.selector)},
+	       new String[] { new String(method.selector)},
+	       method.sourceStart,
+	       method.sourceEnd);
+}
+public void finalizeMethodUselessInValueClass(AbstractMethodDeclaration method) {
+	   this.handle(
+	       IProblem.FinalizeMethodUselessInValueClass,
+	       new String[] { new String(method.selector)},
+	       new String[] { new String(method.selector)},
+	       method.sourceStart,
+	       method.sourceEnd);
+}
 public void discouragedValueBasedTypeToSynchronize(Expression expression, TypeBinding type) {
 	if (type.isParameterizedType()) {
 		type =  ((ParameterizedTypeBinding)type).actualType();
@@ -6680,6 +6715,18 @@ public void missingDefaultCase(SwitchStatement switchStatement, boolean isEnumSw
 				switchStatement.expression.sourceStart,
 				switchStatement.expression.sourceEnd);
 	} else {
+		String missingPatterns = missingCasePatterns(switchStatement);
+		if (missingPatterns != null) {
+			// From compliance 27 on we can be more helpful and spell out the patterns that are missing.
+			this.handle(
+					switchStatement instanceof SwitchExpression ?
+							IProblem.SwitchExpressionsYieldMissingDefaultCaseWithPatterns : IProblem.MissingDefaultCaseWithPatterns,
+					new String[] { missingPatterns },
+					new String[] { missingPatterns },
+					switchStatement.expression.sourceStart,
+					switchStatement.expression.sourceEnd);
+			return;
+		}
 		this.handle(
 				switchStatement instanceof SwitchExpression ?
 						IProblem.SwitchExpressionsYieldMissingDefaultCase : IProblem.MissingDefaultCase,
@@ -6688,6 +6735,19 @@ public void missingDefaultCase(SwitchStatement switchStatement, boolean isEnumSw
 				switchStatement.expression.sourceStart,
 				switchStatement.expression.sourceEnd);
 	}
+}
+/**
+ * The comma separated list of case patterns that are missing for {@code switchStatement} to be
+ * exhaustive, or null when they should not (or cannot) be spelled out in the diagnostic. Listing
+ * the missing patterns requires compliance 27 or above.
+ */
+private String missingCasePatterns(SwitchStatement switchStatement) {
+	if (this.options == null || this.options.complianceLevel < ClassFileConstants.JDK27)
+		return null;
+	List<String> patterns = switchStatement.missingCasePatterns;
+	if (patterns == null || patterns.isEmpty())
+		return null;
+	return String.join(", ", patterns); //$NON-NLS-1$
 }
 public void missingOverrideAnnotation(AbstractMethodDeclaration method) {
 	int severity = computeSeverity(IProblem.MissingOverrideAnnotation);
@@ -6999,7 +7059,7 @@ private int nodeSourceEnd(Binding field, ASTNode node, int index) {
 		return ((ArrayTypeReference) node).originalSourceEnd;
 	} else if (node instanceof QualifiedNameReference) {
 		QualifiedNameReference ref = (QualifiedNameReference) node;
-		if (ref.binding == field) {
+		if (ref.binding == field || (ref.binding instanceof LarvalProxyBinding proxy && proxy.getLarvalField() == field)) {
 			if (index == 0) {
 				return (int) (ref.sourcePositions[ref.indexOfFirstFieldBinding-1]);
 			} else {
@@ -7064,7 +7124,7 @@ private int nodeSourceStart(Binding field, ASTNode node, int index) {
 		return (int) (fieldReference.nameSourcePosition >> 32);
 	} else 	if (node instanceof QualifiedNameReference) {
 		QualifiedNameReference ref = (QualifiedNameReference) node;
-		if (ref.binding == field) {
+		if (ref.binding == field || (ref.binding instanceof LarvalProxyBinding larvalProxy && larvalProxy.getLarvalField() == field)) {
 			if (index == 0) {
 				return (int) (ref.sourcePositions[ref.indexOfFirstFieldBinding-1] >> 32);
 			} else {
@@ -7091,6 +7151,8 @@ private int nodeSourceStart(Binding field, ASTNode node, int index) {
 	} else if (node instanceof ParameterizedQualifiedTypeReference) {
 		ParameterizedQualifiedTypeReference reference = (ParameterizedQualifiedTypeReference) node;
 		return (int) (reference.sourcePositions[0]>>>32);
+	} else if (node instanceof ReferenceOfFieldOfThis referenceOfFieldOfThis) {
+		return (int) (referenceOfFieldOfThis.nameSourcePosition >> 32);
 	}
 	return node.sourceStart;
 }
@@ -8390,6 +8452,8 @@ private String replaceIfSynthetic(String token) {
 		return SEALED;
 	if (token.equals(RESTRICTED_IDENTIFIER_PERMITS))
 		return PERMITS;
+	if (token.equals(RESTRICTED_IDENTIFIER_VALUE))
+		return VALUE;
 	return token;
 }
 public void task(String tag, String message, String priority, int start, int end){
@@ -8819,6 +8883,15 @@ public void uninitializedBlankFinalField(FieldBinding field, ASTNode location) {
 		nodeSourceStart(field, location),
 		nodeSourceEnd(field, location));
 }
+public void uninitializedStrictInitField(FieldBinding field, ASTNode location) {
+	String[] arguments = new String[] { new String(field.readableName()) };
+	this.handle(
+		IProblem.UninitializedStrictInitField,
+		arguments,
+		arguments,
+		nodeSourceStart(field, location),
+		nodeSourceEnd(field, location));
+}
 public void uninitializedNonNullField(FieldBinding field, ASTNode location) {
 	char[][] nonNullAnnotationName = this.options.nonNullAnnotationName;
 	if(!field.isNonNull()) {
@@ -8847,6 +8920,10 @@ public void uninitializedNonNullField(FieldBinding field, ASTNode location) {
 		nodeSourceEnd(field, location));
 }
 public void uninitializedLocalVariable(LocalVariableBinding binding, ASTNode location, Scope scope) {
+	if (binding instanceof LarvalProxyBinding larvalProxy) {
+		uninitializedBlankFinalField(larvalProxy.getLarvalField(), location);
+		return;
+	}
 	binding.markAsUninitializedIn(scope);
 	String[] arguments = new String[] {new String(binding.readableName())};
 	this.handle(
@@ -11986,7 +12063,7 @@ public void mismatchedParameterNameInCanonicalConstructor(RecordComponentBinding
 		arg.sourceStart,
 		arg.sourceEnd);
 }
-public void illegalExplicitAssignmentInCompactConstructor(FieldBinding field, FieldReference fieldRef) {
+public void illegalExplicitAssignmentInCompactConstructor(FieldBinding field, Reference fieldRef) {
 	String[] arguments = new String[] { new String(field.name) };
 	this.handle(
 		IProblem.RecordIllegalExplicitFinalFieldAssignInCompactConstructor,
@@ -12259,6 +12336,23 @@ public void enhancedSwitchMissingDefaultCase(ASTNode element) {
 			element.sourceStart,
 			element.sourceEnd);
 }
+/**
+ * As {@link #enhancedSwitchMissingDefaultCase(ASTNode)}, but from compliance 27 on the diagnostic
+ * additionally spells out the case patterns that are missing for exhaustiveness.
+ */
+public void enhancedSwitchMissingDefaultCase(ASTNode element, SwitchStatement switchStatement) {
+	String missingPatterns = missingCasePatterns(switchStatement);
+	if (missingPatterns == null) {
+		enhancedSwitchMissingDefaultCase(element);
+		return;
+	}
+	this.handle(
+			IProblem.EnhancedSwitchMissingDefaultWithPatterns,
+			new String[] { missingPatterns },
+			new String[] { missingPatterns },
+			element.sourceStart,
+			element.sourceEnd);
+}
 public void unexpectedTypeinSwitchPattern(TypeBinding type, ASTNode element) {
 	this.handle(
 			IProblem.UnexpectedTypeinSwitchPattern,
@@ -12344,10 +12438,10 @@ public void allocationInStaticContext(ASTNode location, LocalTypeBinding allocat
 			location.sourceEnd);
 }
 
-public void fieldReadInEarlyConstructionContext(char[] token, int sourceStart, int sourceEnd) {
+public void fieldReferenceInEarlyConstructionContext(char[] token, int sourceStart, int sourceEnd) {
 	String[] arguments = new String[] {String.valueOf(token)};
 	this.handle(
-		IProblem.FieldReadInEarlyConstructionContext,
+		IProblem.FieldReferenceInEarlyConstructionContext,
 		arguments,
 		arguments,
 		sourceStart,
