@@ -162,7 +162,7 @@ Run [Update packaged JDT](.github/workflows/jdt-update.yml) from the default bra
 
 The workflow reconstructs the patches and runs `mvn verify` before opening a PR. For previews it selects the required JDK and
 installs the pinned JDT Core and ECJ artifacts before the Maven build. If a patch conflicts, the workflow opens a draft, applies
-the `gitar-managed` label, and comments with the exact update command and the failed run. Gitar recreates the workspace and
+the `gitar-managed` label, and comments with the exact update command and a link to the update run that stopped on the conflict. Gitar recreates the workspace and
 pushes the completed update to the same PR. The workflow checks the selected source, reconstructs the patches, and runs Maven
 verification again before marking the draft ready for review.
 
