@@ -12,18 +12,25 @@ on:
         type: string
         required: false
   pull_request:
-    types: [synchronize, reopened]
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
 
 concurrency:
-  group: jdt-update-${{ github.event.pull_request.number || 'dispatch' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Opening or editing an automation PR must not cancel a repair already being verified.
+  group: jdt-update-${{ github.event.pull_request.number || 'dispatch' }}${{ startsWith(github.head_ref, 'automation/jdt-') && (github.event.action == 'opened' || github.event.action == 'edited') && '-metadata' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'automation/jdt-') }}
 
 jobs:
   update:
-    if: github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
+      (github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.base_ref == github.event.repository.default_branch &&
+      !startsWith(github.head_ref, 'automation/jdt-') &&
+      contains(github.event.pull_request.body, 'JDT update test:'))
     runs-on: github-ubuntu-latest-s
     timeout-minutes: 30
     permissions:
@@ -32,14 +39,30 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - name: Prepare JDT upgrade
         id: prepare
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BODY: ${{ github.event.pull_request.body }}
           JDT_VERSION: ${{ inputs.version }}
           ECLIPSE_BUILD_URL: ${{ inputs.eclipse_build_url }}
         run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            # Add "JDT update test: <release version or Eclipse build URL>" on its own line.
+            mapfile -t targets < <(printf '%s\n' "$PR_BODY" | sed -nE 's/^JDT update test:[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/p')
+            if [ "${#targets[@]}" -ne 1 ]; then
+              echo "::error::Add exactly one JDT update test target to the PR description."
+              exit 1
+            fi
+            if [[ "${targets[0]}" == https://* ]]; then
+              ECLIPSE_BUILD_URL="${targets[0]}"
+            else
+              JDT_VERSION="${targets[0]}"
+            fi
+          fi
           args=()
           if [ -n "$ECLIPSE_BUILD_URL" ]; then
             args+=("--eclipse-build-url=$ECLIPSE_BUILD_URL")
@@ -48,6 +71,10 @@ jobs:
             args+=(-- "$JDT_VERSION")
           fi
           python3 scripts/ciUpdate.py prepare "${args[@]}"
+          if [ "$EVENT_NAME" = pull_request ] && ! grep -q '^target=' "$GITHUB_OUTPUT"; then
+            echo "::error::Choose a JDT target newer than the branch baseline."
+            exit 1
+          fi
 
       - name: Validate clean upgrade
         id: validate
@@ -103,7 +130,8 @@ jobs:
         env:
           GH_TOKEN: ${{ fromJSON(steps.secrets.outputs.vault).github_pr_token }}
           GH_PUSH_TOKEN: ${{ github.token }}
-          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          BASE_BRANCH: ${{ github.event_name == 'pull_request' && github.head_ref || github.event.repository.default_branch }}
+          JDT_UPDATE_BRANCH_PREFIX: ${{ github.event_name == 'pull_request' && format('automation/jdt-test-{0}/', github.event.pull_request.number) || 'automation/jdt-' }}
           JDT_TARGET: ${{ steps.prepare.outputs.target }}
           JDT_VERSION: ${{ steps.validate.outputs.version }}
           PENDING_PATCH: ${{ steps.prepare.outputs.pending_patch }}
@@ -114,10 +142,12 @@ jobs:
   verify-repair:
     if: >-
       github.event_name == 'pull_request' &&
+      (github.event.action == 'synchronize' || github.event.action == 'reopened') &&
       github.event.pull_request.draft &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      github.base_ref == github.event.repository.default_branch &&
       startsWith(github.head_ref, 'automation/jdt-') &&
+      ((github.base_ref == github.event.repository.default_branch && !startsWith(github.head_ref, 'automation/jdt-test-')) ||
+      (github.base_ref != github.event.repository.default_branch && startsWith(github.head_ref, 'automation/jdt-test-'))) &&
       contains(github.event.pull_request.body, '<!-- jdt-update -->')
     runs-on: github-ubuntu-latest-s
     timeout-minutes: 30
@@ -125,6 +155,7 @@ jobs:
       contents: read
       id-token: write
     outputs:
+      branch_prefix: ${{ steps.validate.outputs.branch_prefix }}
       target: ${{ steps.validate.outputs.target }}
       version: ${{ steps.validate.outputs.version }}
       ecj_version: ${{ steps.validate.outputs.ecj_version }}
@@ -139,14 +170,24 @@ jobs:
         id: validate
         env:
           UPDATE_BRANCH: ${{ github.head_ref }}
+          BASE_BRANCH: ${{ github.base_ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
+          prefix=automation/jdt-
+          if [[ "$UPDATE_BRANCH" =~ ^(automation/jdt-test-[0-9]+/) ]]; then
+            prefix="${BASH_REMATCH[1]}"
+          elif [ "$BASE_BRANCH" != "$DEFAULT_BRANCH" ]; then
+            echo "::error::Unexpected JDT repair branch for a non-default base."
+            exit 1
+          fi
           validation="$RUNNER_TEMP/jdt-update-validation"
           mkdir -p "$validation"
           for script in ciUpdate.py jdt.py patch.py build.py eclipseDrop.py common.py; do
             git show "$BASE_SHA:scripts/$script" > "$validation/$script"
           done
-          python3 "$validation/ciUpdate.py" validate -- "${UPDATE_BRANCH#automation/jdt-}" "$BASE_SHA"
+          python3 "$validation/ciUpdate.py" validate -- "${UPDATE_BRANCH#"$prefix"}" "$BASE_SHA"
+          echo "branch_prefix=$prefix" >> "$GITHUB_OUTPUT"
       - *setup-mise
       - *configure-maven
       - *select-preview-jdk
@@ -171,7 +212,8 @@ jobs:
       - name: Mark verified draft ready for review
         env:
           GH_TOKEN: ${{ fromJSON(steps.secrets.outputs.vault).github_pr_token }}
-          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          BASE_BRANCH: ${{ github.base_ref }}
+          JDT_UPDATE_BRANCH_PREFIX: ${{ needs.verify-repair.outputs.branch_prefix }}
           JDT_TARGET: ${{ needs.verify-repair.outputs.target }}
           JDT_VERSION: ${{ needs.verify-repair.outputs.version }}
           ECJ_VERSION: ${{ needs.verify-repair.outputs.ecj_version }}

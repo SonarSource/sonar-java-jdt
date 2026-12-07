@@ -16,7 +16,7 @@ import jdt
 import patch as ecj
 
 
-BRANCH_PREFIX = "automation/jdt-"
+BRANCH_PREFIX = os.environ.get("JDT_UPDATE_BRANCH_PREFIX", "automation/jdt-")
 PR_MARKER = "<!-- jdt-update -->"
 REQUEST_MARKER = "<!-- jdt-update-gitar-request -->"
 GITAR_LABEL = "gitar-managed"
