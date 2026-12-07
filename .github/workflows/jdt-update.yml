@@ -81,7 +81,9 @@ jobs:
         if: steps.prepare.outputs.target != '' && steps.prepare.outputs.pending_patch == ''
         env:
           JDT_TARGET: ${{ steps.prepare.outputs.target }}
-        run: python3 scripts/ciUpdate.py validate "$JDT_TARGET" HEAD
+        run: |
+          python3 scripts/ciUpdate.py validate "$JDT_TARGET" HEAD
+          cp pom.xml "$RUNNER_TEMP/jdt-update-pom.xml"
 
       - &setup-mise
         uses: SonarSource/mise-action-wrapper@058f4c006a2dd0dc3152f37d019bae6c65093b59 # 2.2.0
@@ -120,6 +122,10 @@ jobs:
           fi
           python3 scripts/jdt.py check
           mvn -B verify
+
+      - name: Restore validated JDT update POM
+        if: steps.validate.outcome == 'success'
+        run: cp "$RUNNER_TEMP/jdt-update-pom.xml" pom.xml
 
       - name: Fetch PR publishing token
         id: secrets
