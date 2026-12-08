@@ -18,6 +18,7 @@ import patch as ecj
 
 BRANCH_PREFIX = "automation/jdt-"
 PR_MARKER = "<!-- jdt-update -->"
+MAVEN_FAILURE_MARKER = "<!-- jdt-update-maven-failure -->"
 REQUEST_MARKER = "<!-- jdt-update-gitar-request -->"
 GITAR_LABEL = "gitar-managed"
 
@@ -134,13 +135,17 @@ def source_note(target):
     return f"\n\nEclipse drop: [`{target}`]({url})." if url else ""
 
 
-def verified_body(target):
+def update_body(target, maven_failed=False):
+    verification = (
+        f"Patch reconstruction passed, but [`mvn -B verify` failed]({run_url()}).\n\n{MAVEN_FAILURE_MARKER}"
+        if maven_failed else f"[Patch reconstruction and Maven verification]({run_url()})."
+    )
     return (
         f"{PR_MARKER}\n\n"
         f"Update JDT Core to `{os.environ['JDT_VERSION']}` and ECJ to `{os.environ['ECJ_VERSION']}`."
         f"{source_note(target)}\n\n"
         f"Patch files changed: {os.environ['CHANGED_PATCHES']}.\n\n"
-        f"[Patch reconstruction and Maven verification]({run_url()})."
+        f"{verification}"
     )
 
 
@@ -150,7 +155,11 @@ def push_branch(branch):
     ref = f"refs/heads/{branch}"
     if subprocess.check_output([*git, "ls-remote", "--heads", "origin", ref], env=git_env):
         subprocess.run([*git, "fetch", "origin", ref], env=git_env, check=True)
-        subprocess.run(["git", "diff", "--exit-code", "FETCH_HEAD", "--"], check=True)
+        diff = subprocess.run(["git", "diff", "--quiet", "FETCH_HEAD", "--"], check=False)
+        if diff.returncode == 1:
+            raise ecj.PatchError(f"Remote branch {branch} already exists and differs from this update. "
+                                 "Delete it and rerun the workflow.")
+        diff.check_returncode()
         return
     subprocess.run(["git", "-c", "user.name=github-actions[bot]", "-c",
                     "user.email=41898282+github-actions[bot]@users.noreply.github.com",
@@ -174,8 +183,24 @@ def ask_gitar(pr, target, patch):
            and (comment.get("user") or {}).get("id") == pr["user"]["id"]
            for page in comments for comment in page):
         return
-    conflict = f"The updater stopped on `{patch}`." if patch else "The updater previously encountered a patch conflict."
-    command = shlex.join(["python3", "scripts/jdt.py", *update_arguments(target)])
+    if MAVEN_FAILURE_MARKER in (pr["body"] or ""):
+        instructions = (
+            "The patches applied cleanly, but Maven verification failed. Read the failed run linked in the PR "
+            "description and reproduce the failure from this PR checkout, which already contains the upgrade. "
+            "If the fix requires changes outside the existing patch series and other managed update files, "
+            "report what needs a manual fix."
+        )
+    else:
+        conflict = f"The updater stopped on `{patch}`." if patch else "The updater previously encountered a patch conflict."
+        command = shlex.join(["python3", "scripts/jdt.py", *update_arguments(target)])
+        instructions = (
+            f"{conflict} [Update run]({run_url()}).\n\n"
+            f"Run `{command}` in this PR checkout to recreate the workspace. "
+            "For each conflict, read the pending patch's purpose and adapt the managed Java files under the "
+            "workspace's `work/` directory. Run `python3 scripts/jdt.py continue WORKSPACE` and repeat as needed.\n\n"
+            "Preserve the intent of each patch. If upstream already implements a fix, explain the evidence in this PR "
+            "before using `continue --drop`."
+        )
     preview_steps = (
         " For this Eclipse preview, select the JDK reported by `python3 scripts/jdt.py prepare --print-java-version` "
         "and run `python3 scripts/jdt.py prepare` before Maven verification."
@@ -183,12 +208,8 @@ def ask_gitar(pr, target, patch):
     )
     prompt = (
         f"gitar repair the JDT Core update to {target}.\n\n"
-        f"{conflict} [Update run]({run_url()}).\n\n"
-        f"Run `{command}` in this PR checkout to recreate the workspace. "
-        "For each conflict, read the pending patch's purpose and adapt the managed Java files under the "
-        "workspace's `work/` directory. Run `python3 scripts/jdt.py continue WORKSPACE` and repeat as needed.\n\n"
-        "Preserve the intent of each patch. If upstream already implements a fix, explain the evidence in this PR "
-        "before using `continue --drop`. Keep changes scoped to the dependency version, baseline metadata, patch "
+        f"{instructions}\n\n"
+        "Keep changes scoped to the dependency version, baseline metadata, existing patch "
         f"series and managed replacement sources. Run `python3 scripts/jdt.py check`.{preview_steps} "
         "Run `mvn verify`, push the completed changes to this PR, and summarize the repairs. "
         "If blocked, report what remains.\n\n"
@@ -211,6 +232,10 @@ def publish(target):
     owner = os.environ["GITHUB_REPOSITORY_OWNER"]
     base = os.environ["BASE_BRANCH"]
     patch = os.environ["PENDING_PATCH"]
+    maven_outcome = os.environ.get("MAVEN_OUTCOME")
+    if not patch and maven_outcome not in {"success", "failure"}:
+        raise ecj.PatchError("Cannot publish a cleanly applied JDT update without a Maven verification result")
+    maven_failed = maven_outcome == "failure"
     matches = gh_api("pulls", "--method", "GET", "-f", f"head={owner}:{branch}", "-f", f"base={base}", "-f", "state=all")
     pr = next((pr for pr in matches if pr["state"] == "open"), None)
     if pr is not None:
@@ -224,10 +249,10 @@ def publish(target):
         push_branch(branch)
         body = (f"{PR_MARKER}\n\n"
                 f"JDT Core update to `{target}` stopped on `{patch}`. [Update run]({run_url()}).{note}"
-                if patch else verified_body(target))
+                if patch else update_body(target, maven_failed))
         pr = gh_api("pulls", "--method", "POST", "-f", f"title=Update JDT Core to {target}",
                     "-f", f"head={branch}", "-f", f"base={base}", "-f", f"body={body}",
-                    "-F", f"draft={str(bool(patch)).lower()}")
+                    "-F", f"draft={str(bool(patch) or maven_failed).lower()}")
     print(pr["html_url"])
     if pr["draft"]:
         ask_gitar(pr, target, patch)
@@ -242,7 +267,7 @@ def ready(target, number, sha):
             or pr["base"]["ref"] != os.environ["BASE_BRANCH"]):
         print(f"PR no longer matches the verified draft: {pr['html_url']}")
         return
-    gh_api(f"pulls/{number}", "--method", "PATCH", "-f", f"body={verified_body(target)}")
+    gh_api(f"pulls/{number}", "--method", "PATCH", "-f", f"body={update_body(target)}")
     subprocess.run(["gh", "pr", "ready", str(number), "--repo", os.environ["GITHUB_REPOSITORY"]], check=True)
 
 

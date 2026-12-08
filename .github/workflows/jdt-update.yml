@@ -55,6 +55,7 @@ jobs:
         run: |
           python3 scripts/ciUpdate.py validate "$JDT_TARGET" HEAD
           cp pom.xml "$RUNNER_TEMP/jdt-update-pom.xml"
+          git diff --binary HEAD > "$RUNNER_TEMP/jdt-update.diff"
 
       - uses: SonarSource/mise-action-wrapper@058f4c006a2dd0dc3152f37d019bae6c65093b59 # 2.2.0
         if: steps.validate.outcome == 'success'
@@ -63,29 +64,39 @@ jobs:
           persist_github_token: false
       - uses: ./.github/actions/prepare-jdt-build
         if: steps.validate.outcome == 'success'
-      - name: Verify JDT upgrade
+      - name: Check JDK and reconstruct JDT patches
         if: steps.validate.outcome == 'success'
         run: |
           if [ -n "${MISE_JAVA_VERSION:-}" ]; then
             mvn --version | grep -F "Java version: ${MISE_JAVA_VERSION}"
           fi
           python3 scripts/jdt.py check
-          mvn -B verify
+
+      - name: Run Maven verification
+        id: verify
+        if: steps.validate.outcome == 'success'
+        run: mvn -B verify
 
       - name: Restore validated JDT update POM
-        if: steps.validate.outcome == 'success'
-        run: cp "$RUNNER_TEMP/jdt-update-pom.xml" pom.xml
+        id: restore
+        if: ${{ !cancelled() && (steps.verify.outcome == 'success' || steps.verify.outcome == 'failure') }}
+        run: |
+          cp "$RUNNER_TEMP/jdt-update-pom.xml" pom.xml
+          git diff --binary HEAD > "$RUNNER_TEMP/jdt-update-after-build.diff"
+          cmp "$RUNNER_TEMP/jdt-update.diff" "$RUNNER_TEMP/jdt-update-after-build.diff"
 
       - name: Fetch PR publishing token
         id: secrets
-        if: steps.prepare.outputs.target != ''
+        if: >-
+          !cancelled() && steps.prepare.outcome == 'success' && steps.prepare.outputs.target != '' &&
+          (steps.prepare.outputs.pending_patch != '' || steps.restore.outcome == 'success')
         uses: SonarSource/vault-action-wrapper@v3
         with:
           secrets: |
             development/github/token/{REPO_OWNER_NAME_DASH}-jira token | github_pr_token;
 
       - name: Open update PR or request Gitar repair
-        if: steps.prepare.outputs.target != ''
+        if: ${{ !cancelled() && steps.secrets.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ fromJSON(steps.secrets.outputs.vault || '{}').github_pr_token }}
           GH_PUSH_TOKEN: ${{ github.token }}
@@ -93,6 +104,7 @@ jobs:
           JDT_TARGET: ${{ steps.prepare.outputs.target }}
           JDT_VERSION: ${{ steps.validate.outputs.version }}
           PENDING_PATCH: ${{ steps.prepare.outputs.pending_patch }}
+          MAVEN_OUTCOME: ${{ steps.verify.outcome }}
           ECJ_VERSION: ${{ steps.validate.outputs.ecj_version }}
           CHANGED_PATCHES: ${{ steps.validate.outputs.changed_patches }}
         run: |

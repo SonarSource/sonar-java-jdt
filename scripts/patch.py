@@ -307,6 +307,8 @@ def apply_patch(directory, patch, allowed):
         result = git_apply(directory, *flags, str(patch), text=True)
         if result.returncode:
             message = f"{patch.name}:\n{result.stderr.strip()}"
+            # Failures to apply patches trigger Gitar fixes. Missing files and other apply errors are treated as
+            # hard failures that need manual investigation.
             if flags and any(line.startswith("error: patch failed:") for line in result.stderr.splitlines()):
                 raise PatchDoesNotApply(message)
             raise PatchError(message)

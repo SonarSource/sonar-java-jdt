@@ -160,11 +160,15 @@ Run [Update packaged JDT](.github/workflows/jdt-update.yml) from the default bra
 - Use `version` for a published JDT Core version, such as `3.48.0`. Use the same input to return from a preview to a release.
 - Use `eclipse_build_url` for the [download page of a timestamped Eclipse RC or Y build](#package-an-eclipse-preview-build-for-sonarjava).
 
-The workflow reconstructs the patches and runs `mvn verify` before opening a PR. For previews it selects the required JDK and
-installs the pinned JDT Core and ECJ artifacts before the Maven build. If a patch conflicts, the workflow opens a draft, applies
-the `gitar-managed` label, and comments with the exact update command and a link to the update run that stopped on the conflict. Gitar recreates the workspace and
-pushes the completed update to the same PR. [Verify JDT update repair](.github/workflows/jdt-verify-repair.yml) checks the
-selected source, reconstructs the patches, and runs Maven verification before marking the draft ready for review.
+The workflow reconstructs the patches and runs `mvn -B verify` before opening a ready PR. For previews it selects the required
+JDK and installs the pinned JDT Core and ECJ artifacts before the Maven build.
+
+If a patch conflicts or `mvn -B verify` fails, the workflow opens a draft, links to the update run, and requests help from
+Gitar using the `gitar-managed` label and a PR comment. For a conflict, the comment gives the command to recreate the patch
+workspace. For a Maven failure, the draft contains the applied upgrade and the workflow run remains failed. Gitar works from
+the draft checkout and pushes repairs to the same PR. [Verify JDT update repair](.github/workflows/jdt-verify-repair.yml)
+checks the selected source, reconstructs the patches, and runs Maven verification before marking the draft ready for review.
+Other failures before Maven verification require manual investigation.
 
 Eclipse can remove preview drops. If a preview must remain reproducible after removal, retain its verified drop cache as
 described under [Adopting an Eclipse preview](#adopting-an-eclipse-preview) and make it available to CI and Gitar.
