@@ -27,10 +27,22 @@ MANIFEST = "patches/upstream.json"
 SERIES = "patches/series"
 PATCH_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.patch")
 CENTRAL = "https://repo.maven.apache.org/maven2/"
+PATCH_CONFLICT_EXIT = 3
 
 
 class PatchError(WorkflowError):
     pass
+
+
+class PatchDoesNotApply(PatchError):
+    pass
+
+
+class PatchConflict(PatchError):
+    def __init__(self, stage, patch, message):
+        super().__init__(message)
+        self.stage = stage
+        self.patch = patch
 
 
 def safe_path(value):
@@ -275,7 +287,7 @@ def git_apply(directory, *arguments, text=False):
     # GIT_DIR set. Never let Git redirect application to a different worktree.
     environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     environment.update(GIT_CEILING_DIRECTORIES=str(directory.parent.resolve()),
-                       GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+                       GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, LC_ALL="C")
     return subprocess.run(["git", "apply", *arguments], cwd=directory, env=environment,
                           capture_output=True, text=text)
 
@@ -294,7 +306,12 @@ def apply_patch(directory, patch, allowed):
     for flags in (["--check"], []):
         result = git_apply(directory, *flags, str(patch), text=True)
         if result.returncode:
-            raise PatchError(f"{patch.name}:\n{result.stderr.strip()}")
+            message = f"{patch.name}:\n{result.stderr.strip()}"
+            # Failures to apply patches trigger Gitar fixes. Missing files and other apply errors are treated as
+            # hard failures that need manual investigation.
+            if flags and any(line.startswith("error: patch failed:") for line in result.stderr.splitlines()):
+                raise PatchDoesNotApply(message)
+            raise PatchError(message)
 
 
 def header(patch):
@@ -440,6 +457,11 @@ def refresh_pending(stage, state, drop=False):
     save_state(stage, state)
 
 
+def print_retained_workspace(stage, resume_command):
+    print(f"Workspace retained at {stage}. Project files were not published.", file=sys.stderr)
+    print(f"Resolve any pending patch in {stage / 'work'}, then run:\n  {resume_command(stage)}", file=sys.stderr)
+
+
 def advance(stage, state, edit=None, new_patch=None):
     while state["index"] < len(state["names"]):
         name = state["names"][state["index"]]
@@ -448,7 +470,10 @@ def advance(stage, state, edit=None, new_patch=None):
         state["pending"] = name
         save_state(stage, state)
         if name != new_patch:
-            apply_patch(stage / "work", patch, state["paths"])
+            try:
+                apply_patch(stage / "work", patch, state["paths"])
+            except PatchDoesNotApply as error:
+                raise PatchConflict(stage, name, str(error)) from error
         if name == edit:
             print(f"Edit replacement sources in {stage / 'work'}")
             print(f"Edit the patch description in {patch} if needed.")
@@ -502,10 +527,11 @@ def start(root, args, resume_command):
         paused_workspace = advance(stage, state, edit, new_patch)
         if paused_workspace is not None:
             print(f"Then run: {resume_command(paused_workspace)}")
+    except PatchConflict:
+        raise
     except Exception:
         if (stage / "state.json").exists():
-            print(f"Workspace retained at {stage}. Project files were not published.", file=sys.stderr)
-            print(f"Resolve any pending patch in {stage / 'work'}, then run:\n  {resume_command(stage)}", file=sys.stderr)
+            print_retained_workspace(stage, resume_command)
         else:
             shutil.rmtree(stage)
         raise
