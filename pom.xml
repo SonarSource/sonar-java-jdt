@@ -71,7 +71,7 @@
       <dependency>
         <groupId>org.eclipse.jdt</groupId>
         <artifactId>org.eclipse.jdt.core</artifactId>
-        <version>3.47.0</version>
+        <version>3.48.50-eclipse-Y20261125-1500</version>
         <exclusions>
           <exclusion>
             <groupId>org.eclipse.platform</groupId>
